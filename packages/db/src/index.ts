@@ -1,3 +1,3 @@
-import { drizzle } from "drizzle-orm/neon-http";
-
-const db = drizzle(process.env.DATABASE_URL!);
+export { db, createDatabase, type Database } from "./client";
+export * from "./schema/schema";
+export * from "./repositories/v1";

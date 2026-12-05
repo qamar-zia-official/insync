@@ -1,20 +1,28 @@
 {
-  "name": "hono",
+  "name": "@repo/api",
+  "version": "0.0.0",
   "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "bun run --hot src/index.ts",
+    "build": "tsc --noEmit",
+    "start": "bun run src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
   "dependencies": {
     "@hono/bun": "^1.0.1",
+    "@repo/application": "workspace:*",
+    "@repo/contracts": "workspace:*",
+    "@repo/db": "workspace:*",
+    "@repo/domain": "workspace:*",
     "@repo/integrations": "workspace:*",
     "hono": "^4.13.14",
     "zod": "^4.6.7"
   },
-  "scripts": {
-    "dev": "bun run --hot  src/index.ts",
-    "build": "tsc",
-    "start": "node dist/index.js"
-  },
   "devDependencies": {
     "@types/node": "^26.1.1",
-    "tsx": "^4.23.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "@types/bun": "latest"
   }
 }

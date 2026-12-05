@@ -5,6 +5,13 @@
 > partly historical (see §1). Everything here is a *plan until the matching phase in
 > [`PLAN.md`](./PLAN.md) is marked complete*.
 
+> **Status 2026-12-05 — inventory and Shopify provider reads implemented.** The inventory subsystem is real code now:
+> `@repo/domain` inventory/sync/webhook models, `@repo/contracts/v1` organization/channel/inventory/webhook
+> schemas, `@repo/application/v1` ports + use cases, `@repo/db` repositories and migration,
+> `@repo/integrations/shopify/v1`, and the Hono v1 routes. See §10 and
+> [`docs/INVENTORY.md`](./docs/INVENTORY.md). Statements in §1 about absent packages are
+> historical for everything except orders/allocation/shipments/returns.
+
 Document map:
 
 | File | Answers |
@@ -16,6 +23,7 @@ Document map:
 | [`changes.md`](./changes.md) | Append-only history of every modification |
 | `apps/api/ARCHITECTURE.md`, `apps/web/ARCHITECTURE.md` | The deployable apps |
 | `packages/*/ARCHITECTURE.md` or `INSTRUCTIONS.md` | One per package |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Current code map and end-to-end request lifecycle |
 
 ---
 
@@ -147,7 +155,7 @@ no owner yet — add one before writing code.
 
 | Stage | Responsibility | Domain | Use case (`application/v1`) | Adapter | Entry point |
 | --- | --- | --- | --- | --- | --- |
-| 1 Webhook reception | Verify, validate, identify store/event | `scope`, `order` intake rules | `ingestOrderEvent` | `integrations/shopify/v1` (verify, parse) | `POST /v1/webhooks/shopify/orders` |
+| 1 Webhook reception | Verify, validate, identify channel/event | `scope`, `order` intake rules | `ingestOrderEvent` | `integrations/shopify/v1` (verify, parse) | `POST /v1/webhooks/shopify/orders` |
 | 2 Authn / authz / idempotency | Four separate concerns | `access` roles | (claim inside `ingestOrderEvent`) | `db` `webhook-event` repo; `auth` | API middleware chain |
 | 3 Background workflow | Durable, retryable handoff | `workflow-state` | `runRoutingPass`, `advanceFulfillment` | `tasks` | Trigger.dev tasks + dispatcher port |
 | 4 Inventory & allocation | Feasible candidates by quantity | `stock`, `allocation` | `evaluateAllocations` | `db` inventory repo | task |
@@ -259,3 +267,57 @@ Not built. Designed-for by keeping `fulfillment` and `shipment` free of return c
 `direction` flag, no return statuses) and by reserving the folder names
 `packages/application/src/v1/returns/` and `apps/web/features/v1/returns/`. A returns
 subsystem imports fulfillment *read* ports; fulfillment never imports returns.
+
+## 10. Inventory subsystem (implemented 2026-11-10)
+
+This section records what is actually built and supersedes the aspirational inventory-related
+prose above. Orders, warehouse allocation, fulfillment groups, shipping and returns remain
+unbuilt by design.
+
+### Data
+
+- `organizations` — top-level tenant, unique `slug`.
+- `channels` — provider-connected channels owned by an organization; `provider` + `external_id`
+  is globally unique so webhooks resolve without an organization in the payload.
+- `channel_credentials` — one row per channel; tokens never leave the credential resolver.
+- `inventory_products`, `inventory_variants`, `inventory_locations`, `inventory_levels` — local
+  projection keyed by external ids and `channel_id`; `last_seen_sync_run_id` is the full-sync
+  prune marker.
+- `inventory_adjustments` — append-only audit of quantity changes.
+- `inventory_sync_runs` — `running → succeeded | failed` evidence per attempt.
+- `webhook_events` — unique `(channel_id, delivery_id)` claim; the idempotency guarantee.
+- `pending_installs` — durable OAuth install intent with unique `state`, status lifecycle and
+  expiry; callback organization comes from this row.
+
+The legacy `shopify_session` table is copied into a default organization plus `channels` and
+`channel_credentials`, then dropped by migration `20261130071931_solid_kronos`.
+
+### Layers
+
+| Layer | Versioned path | Responsibility |
+| --- | --- | --- |
+| Domain | `packages/domain/src/{organization,channel,inventory,sync,webhook}.ts` | Entities, ids, transitions, summary math |
+| Contracts | `packages/contracts/src/v1/` | Wire schemas for organizations, channels, inventory, webhook acks |
+| Application | `packages/application/src/v1/` | Ports + use cases; returns `kind` outcomes, throws `AppError` |
+| Persistence | `packages/db/src/repositories/v1/` | Drizzle adapters; scope-first, upsert + prune |
+| Integration | `packages/integrations/src/shopify/v1/` | GraphQL snapshot/writes, OAuth, HMAC webhook translation |
+| HTTP | `apps/api/src/v1/` | `/v1/...` routes, bearer auth, envelope |
+
+Dependency rule enforced: `integrations` does **not** import `db`. Credentials are injected via
+`ShopifyCredentialsResolver`, wired in `apps/api/src/composition.ts`.
+
+### Decisions added
+
+| ID | Decision | Why |
+| --- | --- | --- |
+| D-13 | Provider-neutral `channels` registry (owned by `organizations`) replaces the single-store `shopify_session` table | AGENTS §8/§4.7; storage is tenant-aware and adding a provider must not reshape persistence |
+| D-14 | Full sync uses `last_seen_sync_run_id` pruning, not a transaction | Neon HTTP has no interactive transactions |
+| D-15 | Webhook idempotency is an atomic `INSERT … ON CONFLICT DO NOTHING RETURNING` on `(channel_id, delivery_id)` | Concurrent deliveries must not double-apply |
+| D-16 | Provider writes happen before local updates | A failed provider call must not fork the projection |
+| D-17 | Shopify GIDs normalise to trailing numeric ids | Webhook payloads carry numeric ids; one canonical external id |
+| D-18 | Operator bearer auth is a shared secret, webhooks use HMAC, OAuth is public | Distinct security boundaries, per AGENTS §2 |
+
+### Verification
+
+`turbo run typecheck` and `turbo run test` pass (domain, contracts, application, integrations,
+api). Migration SQL was generated and hand-patched for the legacy data copy. See `changes.md`.

@@ -1,49 +1,14 @@
-import { Hono } from "hono";
-import verifyWebhook from "@repo/integrations/utils/shopify/shopify-webhook-verification";
-import z from "zod";
+import { createApp } from "./app";
+import { loadEnv } from "./env";
+import { createJsonLogger } from "./lib/adapters";
 
-const app = new Hono();
+const env = loadEnv();
+const logger = createJsonLogger();
+const app = createApp(env, logger);
 
-const SHOPIFY_WEBHOOK_SECRET = "";
+logger.info("api.started", { port: env.API_PORT, env: env.NODE_ENV });
 
-app.post("/webhook/order", async (c) => {
-  const RawBody = await c.req.text();
-  const body = JSON.parse(RawBody);
-  console.log("Raw Body: ", RawBody);
-  console.log(c.req.header("X-Shopify-Topic"));
-  const hmacHeader = c.req.header("X-Shopify-Hmac-SHA256");
-  if (!hmacHeader) {
-    console.log("No Hmac header found");
-    return c.json(
-      {
-        success: false,
-        message: "Hmac header did not find",
-      },
-      401,
-    );
-  }
-  const isValid = await verifyWebhook(
-    SHOPIFY_WEBHOOK_SECRET,
-    RawBody,
-    hmacHeader,
-  );
-  if (isValid) {
-    console.log("\n\n\n Valid super valid");
-    return c.json(
-      {
-        success: true,
-        message: "webhook recieved successfully",
-      },
-      200,
-    );
-  }
-
-  return c.json(
-    {
-      success: false,
-      message: "Your signature did not match. Access denied",
-    },
-    401,
-  );
-});
-export default app;
+export default {
+  port: env.API_PORT,
+  fetch: app.fetch,
+};

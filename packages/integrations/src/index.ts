@@ -1,1 +1,1 @@
-export default "./*";
+export * from "./shopify/v1";

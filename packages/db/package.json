@@ -1,25 +1,34 @@
 {
   "name": "@repo/db",
+  "version": "0.0.0",
   "type": "module",
   "private": true,
   "exports": {
-    ".": "src/*"
+    ".": "./src/index.ts",
+    "./schema": "./src/schema/schema.ts",
+    "./repositories/v1": "./src/repositories/v1/index.ts"
   },
   "scripts": {
-    "typecheck": "bun check"
-  },
-  "devDependencies": {
-    "@types/bun": "latest",
-    "drizzle-kit": "^1.0.0-rc.5",
-    "tsx": "^4.23.15"
-  },
-  "peerDependencies": {
-    "typescript": "^7"
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:push": "drizzle-kit push",
+    "db:studio": "drizzle-kit studio"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.0",
-    "@shopify/shopify-api": "^15.0.1",
+    "@repo/application": "workspace:*",
+    "@repo/domain": "workspace:*",
     "dotenv": "^18.0.9",
     "drizzle-orm": "^1.0.0-rc.5"
+  },
+  "devDependencies": {
+    "@repo/typescript-config": "workspace:*",
+    "@types/bun": "latest",
+    "drizzle-kit": "^1.0.0-rc.5",
+    "typescript": "^7.0.2"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
   }
 }
