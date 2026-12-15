@@ -26,7 +26,7 @@ export const onError: ErrorHandler<AppEnv> = (error, c) => {
     : new AppError("internal", { cause: error });
   const body: ErrorBody = {
     code: safe.code,
-    message: safe.message,
+    message: safe.publicMessage,
     requestId,
   };
   c.get("container").logger.error("request.failed", {
@@ -35,6 +35,9 @@ export const onError: ErrorHandler<AppEnv> = (error, c) => {
     method: c.req.method,
     path: c.req.path,
     retryable: safe.retryable,
+    ...(Object.keys(safe.context).length > 0
+      ? { errorContext: safe.context }
+      : {}),
   });
   return c.json({ error: body }, STATUS_BY_CODE[safe.code]);
 };

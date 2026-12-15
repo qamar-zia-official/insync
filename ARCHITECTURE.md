@@ -5,12 +5,14 @@
 > partly historical (see §1). Everything here is a *plan until the matching phase in
 > [`PLAN.md`](./PLAN.md) is marked complete*.
 
-> **Status 2026-12-05 — inventory and Shopify provider reads implemented.** The inventory subsystem is real code now:
-> `@repo/domain` inventory/sync/webhook models, `@repo/contracts/v1` organization/channel/inventory/webhook
-> schemas, `@repo/application/v1` ports + use cases, `@repo/db` repositories and migration,
-> `@repo/integrations/shopify/v1`, and the Hono v1 routes. See §10 and
-> [`docs/INVENTORY.md`](./docs/INVENTORY.md). Statements in §1 about absent packages are
-> historical for everything except orders/allocation/shipments/returns.
+> **Status 2026-12-11 — fulfillment V1 implemented.** The repository now contains an order
+> fulfillment slice: `@repo/domain` order/channel models, `@repo/contracts/v1` order/exception/WMS
+> schemas, `@repo/application/v1` order use cases + ports, `@repo/db` order persistence,
+> `@repo/integrations` Shopify/TikTok Shop order webhooks plus a mock WMS, and the Hono v1
+> operator/webhook routes. The earlier inventory projection/sync subsystem was removed. See §10
+> and [`docs/FULFILLMENT.md`](./docs/FULFILLMENT.md). Warehouse allocation, consolidation,
+> carrier selection, tracking ingestion, notifications, dashboard fulfillment UI, and returns
+> remain unbuilt.
 
 Document map:
 
@@ -268,11 +270,12 @@ Not built. Designed-for by keeping `fulfillment` and `shipment` free of return c
 `packages/application/src/v1/returns/` and `apps/web/features/v1/returns/`. A returns
 subsystem imports fulfillment *read* ports; fulfillment never imports returns.
 
-## 10. Inventory subsystem (implemented 2026-11-10)
+## 10. Fulfillment V1 (implemented 2026-12-11)
 
-This section records what is actually built and supersedes the aspirational inventory-related
-prose above. Orders, warehouse allocation, fulfillment groups, shipping and returns remain
-unbuilt by design.
+This section records what is actually built and supersedes the earlier inventory subsystem
+notes. Orders, lifecycle transitions, WMS submission, shipments, and exceptions are implemented;
+warehouse allocation, consolidation, carrier selection, tracking ingestion, notifications,
+dashboard fulfillment UI, and returns remain unbuilt by design.
 
 ### Data
 
@@ -280,44 +283,48 @@ unbuilt by design.
 - `channels` — provider-connected channels owned by an organization; `provider` + `external_id`
   is globally unique so webhooks resolve without an organization in the payload.
 - `channel_credentials` — one row per channel; tokens never leave the credential resolver.
-- `inventory_products`, `inventory_variants`, `inventory_locations`, `inventory_levels` — local
-  projection keyed by external ids and `channel_id`; `last_seen_sync_run_id` is the full-sync
-  prune marker.
-- `inventory_adjustments` — append-only audit of quantity changes.
-- `inventory_sync_runs` — `running → succeeded | failed` evidence per attempt.
-- `webhook_events` — unique `(channel_id, delivery_id)` claim; the idempotency guarantee.
+- `orders` — unique `(organization_id, source, external_order_id)`, lifecycle status, address
+  snapshot, cents amounts, warehouse and WMS ids.
+- `order_items` — order line snapshots.
+- `order_events` — append-only status/audit history.
+- `shipments` — unique `order_id`; carrier, service, tracking, shipped/delivered timestamps.
+- `order_exceptions` — organization-scoped operational queue.
+- `wms_events` — unique `(organization_id, event_id)` claim for WMS webhook idempotency.
+- `webhook_events` — unique `(channel_id, delivery_id)` claim for provider webhooks.
 - `pending_installs` — durable OAuth install intent with unique `state`, status lifecycle and
   expiry; callback organization comes from this row.
 
-The legacy `shopify_session` table is copied into a default organization plus `channels` and
-`channel_credentials`, then dropped by migration `20261130071931_solid_kronos`.
+The legacy `shopify_session` table was copied into a default organization plus `channels` and
+`channel_credentials`, then dropped. Migration `20261211094506_even_human_robot` drops the
+inventory projection and creates the fulfillment tables.
 
 ### Layers
 
 | Layer | Versioned path | Responsibility |
 | --- | --- | --- |
-| Domain | `packages/domain/src/{organization,channel,inventory,sync,webhook}.ts` | Entities, ids, transitions, summary math |
-| Contracts | `packages/contracts/src/v1/` | Wire schemas for organizations, channels, inventory, webhook acks |
+| Domain | `packages/domain/src/{organization,channel-record,order}.ts` | Entities, statuses, transitions, errors |
+| Contracts | `packages/contracts/src/v1/` | Wire schemas for orders, exceptions, WMS events, webhook acks |
 | Application | `packages/application/src/v1/` | Ports + use cases; returns `kind` outcomes, throws `AppError` |
-| Persistence | `packages/db/src/repositories/v1/` | Drizzle adapters; scope-first, upsert + prune |
-| Integration | `packages/integrations/src/shopify/v1/` | GraphQL snapshot/writes, OAuth, HMAC webhook translation |
-| HTTP | `apps/api/src/v1/` | `/v1/...` routes, bearer auth, envelope |
+| Persistence | `packages/db/src/repositories/v1/` | Drizzle adapters; scope-first, CAS transitions, atomic claims |
+| Integration | `packages/integrations/src/{shopify,tiktok-shop,wms}/v1/` | OAuth, provider webhooks, mock WMS, WMS webhook verifier |
+| HTTP | `apps/api/src/v1/` | `/v1/orders`, `/v1/exceptions`, `/v1/webhooks/*`, bearer auth, envelope |
 
 Dependency rule enforced: `integrations` does **not** import `db`. Credentials are injected via
-`ShopifyCredentialsResolver`, wired in `apps/api/src/composition.ts`.
+provider credential resolvers wired in `apps/api/src/composition.ts`.
 
 ### Decisions added
 
 | ID | Decision | Why |
 | --- | --- | --- |
 | D-13 | Provider-neutral `channels` registry (owned by `organizations`) replaces the single-store `shopify_session` table | AGENTS §8/§4.7; storage is tenant-aware and adding a provider must not reshape persistence |
-| D-14 | Full sync uses `last_seen_sync_run_id` pruning, not a transaction | Neon HTTP has no interactive transactions |
-| D-15 | Webhook idempotency is an atomic `INSERT … ON CONFLICT DO NOTHING RETURNING` on `(channel_id, delivery_id)` | Concurrent deliveries must not double-apply |
-| D-16 | Provider writes happen before local updates | A failed provider call must not fork the projection |
-| D-17 | Shopify GIDs normalise to trailing numeric ids | Webhook payloads carry numeric ids; one canonical external id |
+| D-14 | Orders are idempotent on `(organization_id, source, external_order_id)` via `ON CONFLICT DO NOTHING` | Concurrent retries must not create duplicate orders |
+| D-15 | Status transitions are compare-and-set updates against an explicit transition map | A stale or out-of-order event must lose cleanly, not overwrite a newer state |
+| D-16 | WMS webhook idempotency is an atomic claim on `(organization_id, event_id)` | Concurrent deliveries must not double-apply |
+| D-17 | The WMS is behind a `WarehouseManagementSystem` port; V1 ships an in-memory mock | Provider-specific behavior stays out of the domain and can be replaced later |
 | D-18 | Operator bearer auth is a shared secret, webhooks use HMAC, OAuth is public | Distinct security boundaries, per AGENTS §2 |
+| D-19 | TikTok order status webhooks use an optional injected order fetcher | The payload carries order ids, not full order details; cancellations still work without a fetch |
 
 ### Verification
 
-`turbo run typecheck` and `turbo run test` pass (domain, contracts, application, integrations,
-api). Migration SQL was generated and hand-patched for the legacy data copy. See `changes.md`.
+`turbo run typecheck`, `turbo run test`, and `turbo run lint` pass after the pivot. See
+`changes.md` for the exact test counts and known limitations.

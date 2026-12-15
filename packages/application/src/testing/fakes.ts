@@ -1,50 +1,66 @@
 import type {
-  InventoryLevelRecord,
-  InventorySnapshot,
-  InventorySummary,
-  LocationRecord,
-  ProductRecord,
-  ProductVariantRecord,
   ChannelCredentials,
   ChannelRecord,
   ChannelScope,
+  FulfillmentPlanRecord,
+  OrderEventRecord,
+  OrderExceptionRecord,
+  OrderRecord,
   OrganizationRecord,
   PendingInstallRecord,
-  SyncCounts,
-  SyncRunRecord,
+  ShipmentRecord,
+  ShippingRateRecord,
+  WarehouseRecord,
 } from "@repo/domain";
-import { summarizeInventory } from "@repo/domain";
 import type { Clock } from "../v1/ports/clock.port";
 import type { IdGenerator } from "../v1/ports/id-generator.port";
-import type {
-  ApplyLevelInput,
-  InventoryRepository,
-  Page,
-  PageInput,
-  ReplaceSnapshotInput,
-  UpdateLevelInput,
-  UpdateLevelResult,
-  VariantPatch,
-} from "../v1/ports/inventory.repository.port";
-import type {
-  InventorySource,
-  InventorySourceRegistry,
-  ProviderInventoryLevelPage,
-  ProviderLocationPage,
-  ProviderPageInput,
-  ProviderProductPage,
-  SetAvailableLevelInput,
-} from "../v1/ports/inventory-source.port";
 import type { LogFields, Logger } from "../v1/ports/logger.port";
 import type { ChannelRepository } from "../v1/ports/channel.repository.port";
 import type { OrganizationRepository } from "../v1/ports/organization.repository.port";
 import type { PendingInstallRepository } from "../v1/ports/pending-install.repository.port";
 import type {
-  FinishSyncRunInput,
-  StartSyncRunInput,
-  SyncRunPage,
-  SyncRunRepository,
-} from "../v1/ports/sync-run.repository.port";
+  AppendOrderEventInput,
+  CreateOrderInput,
+  CreateOrderResult,
+  ListOrdersQuery,
+  OrderRepository,
+  Page,
+  SaveOrderPlanInput,
+  TrackedShipment,
+  TransitionOrderInput,
+  UpsertShipmentInput,
+} from "../v1/ports/order.repository.port";
+import type {
+  CreateWarehouseInput,
+  WarehouseRepository,
+} from "../v1/ports/warehouse.repository.port";
+import type {
+  FetchTrackingInput,
+  PurchaseLabelInput,
+  QuoteShipmentInput,
+  ShippingProvider,
+  TrackingStatus,
+} from "../v1/ports/shipping.port";
+import type {
+  NotificationSender,
+  SendNotificationInput,
+} from "../v1/ports/notification-sender.port";
+import type {
+  ExceptionRepository,
+  ListExceptionsQuery,
+  ResolveExceptionInput,
+} from "../v1/ports/exception.repository.port";
+import type {
+  ClaimWmsEventInput,
+  ClaimWmsEventResult,
+  WmsEventRepository,
+} from "../v1/ports/wms-event.repository.port";
+import type {
+  CancelOrderAtWmsInput,
+  SubmitOrderToWmsInput,
+  WmsAvailabilityInput,
+  WarehouseManagementSystem,
+} from "../v1/ports/warehouse-management-system.port";
 import type {
   ClaimWebhookInput,
   ClaimWebhookResult,
@@ -282,7 +298,8 @@ export function createFakePendingInstallRepository(): PendingInstallRepository &
         (candidate) =>
           candidate.state === input.state &&
           candidate.provider === input.provider &&
-          candidate.externalId === input.externalId &&
+          (input.externalId === undefined ||
+            candidate.externalId === input.externalId) &&
           candidate.status === "pending" &&
           candidate.expiresAt > input.at,
       );
@@ -323,268 +340,391 @@ export function createFakePendingInstallRepository(): PendingInstallRepository &
   };
 }
 
-export function createFakeSyncRunRepository(): SyncRunRepository & {
-  readonly runs: SyncRunRecord[];
+export function createFakeOrderRepository(): OrderRepository & {
+  readonly orders: Map<string, OrderRecord>;
+  readonly events: Map<string, OrderEventRecord>;
+  readonly shipments: Map<string, ShipmentRecord>;
 } {
-  const runs: SyncRunRecord[] = [];
+  const orders = new Map<string, OrderRecord>();
+  const events = new Map<string, OrderEventRecord>();
+  const shipments = new Map<string, ShipmentRecord>();
+  let orderSequence = 0;
+  let itemSequence = 0;
+  let eventSequence = 0;
+  let shipmentSequence = 0;
+
+  const externalKey = (
+    organizationId: string,
+    source: string,
+    externalOrderId: string,
+  ): string => `${organizationId}:${source}:${externalOrderId}`;
+  const externalIndex = new Map<string, string>();
+
+  function toCreated(input: CreateOrderInput): OrderRecord {
+    orderSequence += 1;
+    const id = `order_${orderSequence}`;
+    const items = input.items.map((item) => {
+      itemSequence += 1;
+      return {
+        id: `item_${itemSequence}`,
+        sku: item.sku,
+        title: item.title,
+        quantity: item.quantity,
+        unitPriceCents: item.unitPriceCents,
+      };
+    });
+    return {
+      id,
+      organizationId: input.organizationId,
+      channelId: input.channelId,
+      source: input.source,
+      externalOrderId: input.externalOrderId,
+      status: "received",
+      customerName: input.customerName,
+      customerEmail: input.customerEmail,
+      shippingAddress: input.shippingAddress,
+      currency: input.currency,
+      totalAmountCents: input.totalAmountCents,
+      warehouseId: input.warehouseId,
+      shippingPreference: input.shippingPreference,
+      fulfillmentPlan: null,
+      wmsOrderId: null,
+      items,
+      receivedAt: input.receivedAt,
+      submittedAt: null,
+      shippedAt: null,
+      deliveredAt: null,
+      cancelledAt: null,
+      createdAt: input.receivedAt,
+      updatedAt: input.receivedAt,
+    };
+  }
+
+  function findById(organizationId: string, orderId: string) {
+    const order = orders.get(orderId);
+    return order && order.organizationId === organizationId ? order : null;
+  }
+
+  return {
+    orders,
+    events,
+    shipments,
+
+    async createIfAbsent(input): Promise<CreateOrderResult> {
+      const key = externalKey(
+        input.organizationId,
+        input.source,
+        input.externalOrderId,
+      );
+      const existingId = externalIndex.get(key);
+      if (existingId) {
+        const existing = orders.get(existingId);
+        if (existing) return { kind: "existing", order: existing };
+      }
+      const order = toCreated(input);
+      orders.set(order.id, order);
+      externalIndex.set(key, order.id);
+      return { kind: "created", order };
+    },
+
+    async findById(organizationId, orderId) {
+      return findById(organizationId, orderId);
+    },
+
+    async findByExternalId(organizationId, source, externalOrderId) {
+      const id = externalIndex.get(
+        externalKey(organizationId, source, externalOrderId),
+      );
+      return id ? (orders.get(id) ?? null) : null;
+    },
+
+    async list(organizationId, query: ListOrdersQuery): Promise<Page<OrderRecord>> {
+      const all = [...orders.values()].filter(
+        (order) =>
+          order.organizationId === organizationId &&
+          (query.status === undefined || order.status === query.status),
+      );
+      const items = all.slice(query.offset, query.offset + query.limit);
+      return {
+        items,
+        nextOffset:
+          query.offset + items.length < all.length
+            ? query.offset + items.length
+            : null,
+      };
+    },
+
+    async transition(input: TransitionOrderInput) {
+      const existing = findById(input.organizationId, input.orderId);
+      if (!existing || !input.from.includes(existing.status)) return null;
+      const updated: OrderRecord = {
+        ...existing,
+        status: input.to,
+        wmsOrderId: input.wmsOrderId ?? existing.wmsOrderId,
+        submittedAt:
+          input.to === "submitted"
+            ? (existing.submittedAt ?? input.at)
+            : existing.submittedAt,
+        shippedAt:
+          input.to === "shipped" ? (existing.shippedAt ?? input.at) : existing.shippedAt,
+        deliveredAt:
+          input.to === "delivered"
+            ? (existing.deliveredAt ?? input.at)
+            : existing.deliveredAt,
+        cancelledAt:
+          input.to === "cancelled"
+            ? (existing.cancelledAt ?? input.at)
+            : existing.cancelledAt,
+        updatedAt: input.at,
+      };
+      orders.set(updated.id, updated);
+      return updated;
+    },
+
+    async appendEvent(input: AppendOrderEventInput) {
+      eventSequence += 1;
+      const event: OrderEventRecord = {
+        id: `event_${eventSequence}`,
+        orderId: input.orderId,
+        type: input.type,
+        fromStatus: input.fromStatus,
+        toStatus: input.toStatus,
+        message: input.message,
+        actor: input.actor,
+        createdAt: input.at,
+      };
+      events.set(event.id, event);
+      return event;
+    },
+
+    async listEvents(organizationId, orderId) {
+      if (!findById(organizationId, orderId)) return [];
+      return [...events.values()].filter((event) => event.orderId === orderId);
+    },
+
+    async upsertShipment(input: UpsertShipmentInput) {
+      const existing = shipments.get(input.orderId);
+      const shipment: ShipmentRecord = {
+        id: existing?.id ?? `shipment_${(shipmentSequence += 1)}`,
+        orderId: input.orderId,
+        carrier: input.carrier ?? existing?.carrier ?? null,
+        service: input.service ?? existing?.service ?? null,
+        trackingNumber:
+          input.trackingNumber ?? existing?.trackingNumber ?? null,
+        trackingUrl: input.trackingUrl ?? existing?.trackingUrl ?? null,
+        status: input.status,
+        shippedAt: input.shippedAt ?? existing?.shippedAt ?? null,
+        deliveredAt: input.deliveredAt ?? existing?.deliveredAt ?? null,
+        createdAt: existing?.createdAt ?? input.at,
+        updatedAt: input.at,
+      };
+      shipments.set(input.orderId, shipment);
+      return shipment;
+    },
+
+    async findShipment(organizationId, orderId) {
+      if (!findById(organizationId, orderId)) return null;
+      return shipments.get(orderId) ?? null;
+    },
+
+    async savePlan(input: SaveOrderPlanInput) {
+      const existing = findById(input.organizationId, input.orderId);
+      if (!existing) return null;
+      const updated: OrderRecord = {
+        ...existing,
+        fulfillmentPlan: input.plan,
+        updatedAt: input.plan.groups.at(-1) ? existing.updatedAt : existing.updatedAt,
+      };
+      orders.set(updated.id, updated);
+      return updated;
+    },
+
+    async findShipmentByTracking(
+      trackingNumber: string,
+    ): Promise<TrackedShipment | null> {
+      for (const shipment of shipments.values()) {
+        if (shipment.trackingNumber !== trackingNumber) continue;
+        const order = orders.get(shipment.orderId);
+        if (!order) continue;
+        return {
+          organizationId: order.organizationId,
+          orderId: order.id,
+          shipment,
+        };
+      }
+      return null;
+    },
+  };
+}
+
+export function createFakeWarehouseRepository(): WarehouseRepository & {
+  readonly warehouses: Map<string, WarehouseRecord>;
+} {
+  const warehouses = new Map<string, WarehouseRecord>();
+  let sequence = 0;
+
+  return {
+    warehouses,
+    async create(input: CreateWarehouseInput) {
+      sequence += 1;
+      const now = new Date(0).toISOString();
+      const warehouse: WarehouseRecord = {
+        id: `warehouse_${sequence}`,
+        organizationId: input.organizationId,
+        name: input.name,
+        address: input.address,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      warehouses.set(warehouse.id, warehouse);
+      return warehouse;
+    },
+    async list(organizationId) {
+      return [...warehouses.values()].filter(
+        (warehouse) => warehouse.organizationId === organizationId,
+      );
+    },
+    async findById(organizationId, warehouseId) {
+      const warehouse = warehouses.get(warehouseId);
+      return warehouse && warehouse.organizationId === organizationId
+        ? warehouse
+        : null;
+    },
+  };
+}
+
+export interface FakeShippingQuote {
+  readonly origin: QuoteShipmentInput["origin"];
+  readonly destination: QuoteShipmentInput["destination"];
+}
+
+export function createFakeShippingProvider(
+  rates: readonly ShippingRateRecord[] = [],
+  overrides: Partial<ShippingProvider> = {},
+): ShippingProvider & {
+  readonly quotes: FakeShippingQuote[];
+  readonly purchased: PurchaseLabelInput[];
+  readonly tracked: FetchTrackingInput[];
+} {
+  const quotes: FakeShippingQuote[] = [];
+  const purchased: PurchaseLabelInput[] = [];
+  const tracked: FetchTrackingInput[] = [];
+  let purchaseSequence = 0;
+
+  const base: ShippingProvider = {
+    async quote(input) {
+      quotes.push({
+        origin: input.origin,
+        destination: input.destination,
+      });
+      return rates;
+    },
+    async purchaseLabel(input) {
+      purchased.push(input);
+      purchaseSequence += 1;
+      return {
+        trackingNumber: `TRACK_${purchaseSequence}`,
+        trackingUrl: `https://labels.example/${purchaseSequence}.pdf`,
+      };
+    },
+    async fetchTracking(input) {
+      tracked.push(input);
+      return "in_transit" as TrackingStatus;
+    },
+  };
+  return Object.assign(base, overrides, { quotes, purchased, tracked });
+}
+
+export function createFakeNotificationSender(): NotificationSender & {
+  readonly sent: SendNotificationInput[];
+} {
+  const sent: SendNotificationInput[] = [];
+  return {
+    sent,
+    async send(input) {
+      sent.push(input);
+    },
+  };
+}
+
+export function createFakeExceptionRepository(): ExceptionRepository & {
+  readonly exceptions: Map<string, OrderExceptionRecord>;
+} {
+  const exceptions = new Map<string, OrderExceptionRecord>();
   let n = 0;
 
   return {
-    runs,
-    async start(input: StartSyncRunInput) {
+    exceptions,
+    async create(input) {
       n += 1;
-      const run: SyncRunRecord = {
-        id: `run_${n}`,
-        channelId: `channel_${input.scope.provider}:${input.scope.externalId}`,
-        provider: input.scope.provider,
-        trigger: input.trigger,
-        status: "running",
-        counts: { products: 0, variants: 0, locations: 0, levels: 0 },
-        error: null,
-        startedAt: input.startedAt,
-        finishedAt: null,
+      const exception: OrderExceptionRecord = {
+        id: `exception_${n}`,
+        organizationId: input.organizationId,
+        orderId: input.orderId,
+        type: input.type,
+        status: "open",
+        message: input.message,
+        details: input.details,
+        resolutionNote: null,
+        resolvedBy: null,
+        resolvedAt: null,
+        createdAt: input.createdAt,
+        updatedAt: input.createdAt,
       };
-      runs.push(run);
-      return run;
+      exceptions.set(exception.id, exception);
+      return exception;
     },
-    async finish(input: FinishSyncRunInput) {
-      const index = runs.findIndex((run) => run.id === input.runId);
-      if (index < 0) throw new Error("run not found");
-      const finished: SyncRunRecord = {
-        ...runs[index]!,
-        status: input.status,
-        counts: input.counts,
-        error: input.error,
-        finishedAt: input.finishedAt,
-      };
-      runs[index] = finished;
-      return finished;
-    },
-    async list(scope, page): Promise<SyncRunPage> {
-      void scope;
-      const items = runs.slice(page.offset, page.offset + page.limit);
-      const nextOffset =
-        page.offset + items.length < runs.length
-          ? page.offset + items.length
-          : null;
-      return { items, nextOffset };
-    },
-    async find(_scope, runId) {
-      return runs.find((run) => run.id === runId) ?? null;
-    },
-  };
-}
-
-const levelKey = (inventoryItem: string, location: string): string =>
-  `${inventoryItem}:${location}`;
-
-export function createFakeInventoryRepository(): InventoryRepository & {
-  readonly products: Map<string, ProductRecord>;
-  readonly locations: Map<string, LocationRecord>;
-  readonly levels: Map<string, InventoryLevelRecord>;
-} {
-  const products = new Map<string, ProductRecord>();
-  const locations = new Map<string, LocationRecord>();
-  const levels = new Map<string, InventoryLevelRecord>();
-  const inventoryItemToVariant = new Map<string, string>();
-  let ids = 0;
-  const nextId = (prefix: string): string => {
-    ids += 1;
-    return `${prefix}_${ids}`;
-  };
-
-  const saveProduct = (
-    product: Omit<ProductRecord, "id" | "variants"> & {
-      variants: readonly Omit<ProductVariantRecord, "id" | "productId">[];
-    },
-  ): void => {
-    const id = nextId("product");
-    const variants: ProductVariantRecord[] = product.variants.map((variant) => {
-      const variantId = nextId("variant");
-      if (variant.inventoryItemExternalId) {
-        inventoryItemToVariant.set(
-          variant.inventoryItemExternalId,
-          variantId,
-        );
-      }
-      return { ...variant, id: variantId, productId: id };
-    });
-    products.set(product.externalId, { ...product, id, variants });
-  };
-
-  const pageOf = <T>(items: readonly T[], page: PageInput): Page<T> => {
-    const slice = items.slice(page.offset, page.offset + page.limit);
-    return {
-      items: slice,
-      nextOffset:
-        page.offset + slice.length < items.length
-          ? page.offset + slice.length
-          : null,
-    };
-  };
-
-  return {
-    products,
-    locations,
-    levels,
-
-    async replaceSnapshot(input: ReplaceSnapshotInput): Promise<SyncCounts> {
-      products.clear();
-      locations.clear();
-      levels.clear();
-      inventoryItemToVariant.clear();
-
-      for (const product of input.snapshot.products) {
-        saveProduct(product);
-      }
-      for (const location of input.snapshot.locations) {
-        locations.set(location.externalId, {
-          id: nextId("location"),
-          externalId: location.externalId,
-          name: location.name,
-          isActive: location.isActive,
-        });
-      }
-      for (const level of input.snapshot.levels) {
-        levels.set(levelKey(level.inventoryItemExternalId, level.locationExternalId), {
-          id: nextId("level"),
-          variantExternalId:
-            inventoryItemToVariant.get(level.inventoryItemExternalId) ?? null,
-          inventoryItemExternalId: level.inventoryItemExternalId,
-          locationExternalId: level.locationExternalId,
-          available: level.available,
-          providerUpdatedAt: level.updatedAt,
-          syncedAt: `synced_${input.syncRunId}`,
-        });
-      }
-
+    async list(organizationId, query: ListExceptionsQuery) {
+      const all = [...exceptions.values()].filter(
+        (exception) =>
+          exception.organizationId === organizationId &&
+          (query.status === undefined || exception.status === query.status),
+      );
+      const items = all.slice(query.offset, query.offset + query.limit);
       return {
-        products: products.size,
-        variants: [...products.values()].reduce(
-          (total, product) => total + product.variants.length,
-          0,
-        ),
-        locations: locations.size,
-        levels: levels.size,
+        items,
+        nextOffset:
+          query.offset + items.length < all.length
+            ? query.offset + items.length
+            : null,
       };
     },
-
-    async listProducts(_scope, page) {
-      return pageOf([...products.values()], page);
-    },
-    async listLocations() {
-      return [...locations.values()];
-    },
-    async listLevels(_scope, page) {
-      const all = [...levels.values()].filter(
-        (level) =>
-          !page.locationExternalId ||
-          level.locationExternalId === page.locationExternalId,
-      );
-      return pageOf(all, page);
-    },
-    async findLevel(_scope, levelId) {
-      return (
-        [...levels.values()].find((level) => level.id === levelId) ?? null
-      );
-    },
-
-    async updateLevel(input: UpdateLevelInput): Promise<UpdateLevelResult | null> {
-      const previous = [...levels.values()].find(
-        (level) => level.id === input.levelId,
-      );
-      if (!previous) return null;
-      const updated: InventoryLevelRecord = {
-        ...previous,
-        available: input.available,
-        syncedAt: new Date(0).toISOString(),
-      };
-      levels.set(
-        levelKey(updated.inventoryItemExternalId, updated.locationExternalId),
-        updated,
-      );
-      return { previous, level: updated };
-    },
-
-    async applyLevel(input: ApplyLevelInput) {
-      const key = levelKey(
-        input.inventoryItemExternalId,
-        input.locationExternalId,
-      );
-      const existing = levels.get(key);
-      const level: InventoryLevelRecord = {
-        id: existing?.id ?? nextId("level"),
-        variantExternalId:
-          inventoryItemToVariant.get(input.inventoryItemExternalId) ??
-          existing?.variantExternalId ??
-          null,
-        inventoryItemExternalId: input.inventoryItemExternalId,
-        locationExternalId: input.locationExternalId,
-        available: input.available,
-        providerUpdatedAt: input.providerUpdatedAt,
-        syncedAt: new Date(0).toISOString(),
-      };
-      levels.set(key, level);
-      return level;
-    },
-
-    async deleteLevel(_scope, inventoryItem, location) {
-      levels.delete(levelKey(inventoryItem, location));
-    },
-
-    async upsertProduct(_scope, product) {
-      saveProduct(product);
-    },
-    async deleteProduct(_scope, productExternalId) {
-      products.delete(productExternalId);
-    },
-    async updateVariantByInventoryItem(_scope, inventoryItem, patch) {
-      for (const product of products.values()) {
-        const variants = product.variants.map((variant) =>
-          variant.inventoryItemExternalId === inventoryItem
-            ? applyPatch(variant, patch)
-            : variant,
-        );
-        products.set(product.externalId, { ...product, variants });
+    async resolve(input: ResolveExceptionInput) {
+      const existing = exceptions.get(input.exceptionId);
+      if (!existing || existing.organizationId !== input.organizationId) {
+        return null;
       }
-    },
-    async upsertLocation(_scope, location) {
-      const existing = locations.get(location.externalId);
-      locations.set(location.externalId, {
-        id: existing?.id ?? nextId("location"),
-        externalId: location.externalId,
-        name: location.name,
-        isActive: location.isActive,
-      });
-    },
-    async deleteLocation(_scope, locationExternalId) {
-      locations.delete(locationExternalId);
-    },
-    async summarize(_scope, threshold): Promise<InventorySummary> {
-      return summarizeInventory(
-        {
-          products: products.size,
-          variants: [...products.values()].reduce(
-            (total, product) => total + product.variants.length,
-            0,
-          ),
-          locations: locations.size,
-          levels: [...levels.values()],
-        },
-        threshold,
-      );
+      const updated: OrderExceptionRecord = {
+        ...existing,
+        status: input.status,
+        resolutionNote: input.note,
+        resolvedBy: input.actor,
+        resolvedAt: input.at,
+        updatedAt: input.at,
+      };
+      exceptions.set(updated.id, updated);
+      return updated;
     },
   };
 }
 
-function applyPatch(
-  variant: ProductVariantRecord,
-  patch: VariantPatch,
-): ProductVariantRecord {
+export function createFakeWmsEventRepository(): WmsEventRepository & {
+  readonly claimed: Set<string>;
+} {
+  const claimed = new Set<string>();
+  let n = 0;
   return {
-    ...variant,
-    sku: patch.sku === undefined ? variant.sku : patch.sku,
-    tracked: patch.tracked === undefined ? variant.tracked : patch.tracked,
+    claimed,
+    async claim(input: ClaimWmsEventInput): Promise<ClaimWmsEventResult> {
+      const key = `${input.organizationId}:${input.eventId}`;
+      if (claimed.has(key)) return { kind: "duplicate" };
+      claimed.add(key);
+      n += 1;
+      return { kind: "claimed", id: `wms_event_${n}` };
+    },
+    async markProcessed() {},
+    async markFailed() {},
   };
 }
 
@@ -602,68 +742,54 @@ export function createFakeWebhookEventRepository(): WebhookEventRepository & {
       n += 1;
       return { kind: "claimed", id: `event_${n}` };
     },
-    async markProcessed() {
-      // no-op
-    },
-    async markFailed() {
-      // no-op
-    },
+    async markProcessed() {},
+    async markFailed() {},
   };
 }
 
-export function createFakeInventorySource(
-  snapshot: InventorySnapshot,
-): InventorySource & {
-  readonly written: SetAvailableLevelInput[];
+export function createFakeWms(
+  overrides: Partial<WarehouseManagementSystem> = {},
+): WarehouseManagementSystem & {
+  readonly submitted: SubmitOrderToWmsInput[];
+  readonly cancelled: CancelOrderAtWmsInput[];
+  readonly availability: WmsAvailabilityInput[];
+  readonly stock: Map<string, Map<string, number>>;
+  readonly defaultStock: number;
 } {
-  const written: SetAvailableLevelInput[] = [];
-  function page<T>(
-    values: readonly T[],
-    input: ProviderPageInput,
-  ): { items: readonly T[]; nextCursor: string | null } {
-    const start = input.cursor ? Number.parseInt(input.cursor, 10) : 0;
-    const safeStart = Number.isFinite(start) && start >= 0 ? start : 0;
-    const end = safeStart + input.limit;
-    return {
-      items: values.slice(safeStart, end),
-      nextCursor: end < values.length ? String(end) : null,
-    };
-  }
+  const submitted: SubmitOrderToWmsInput[] = [];
+  const cancelled: CancelOrderAtWmsInput[] = [];
+  const availabilityInputs: WmsAvailabilityInput[] = [];
+  const stock = new Map<string, Map<string, number>>();
+  const defaultStock = 10;
 
-  return {
-    written,
-    async fetchSnapshot() {
-      return snapshot;
+  const base: WarehouseManagementSystem = {
+    async submitOrder(input) {
+      submitted.push(input);
+      return {
+        kind: "submitted",
+        wmsOrderId: `wms_${input.order.id}`,
+        submittedAt: new Date().toISOString(),
+      };
     },
-    async fetchProductsPage(
-      input: ProviderPageInput,
-    ): Promise<ProviderProductPage> {
-      return page(snapshot.products, input);
+    async cancelOrder(input) {
+      cancelled.push(input);
+      return { kind: "cancelled" };
     },
-    async fetchLocationsPage(
-      input: ProviderPageInput,
-    ): Promise<ProviderLocationPage> {
-      return page(snapshot.locations, input);
-    },
-    async fetchInventoryLevelsPage(
-      input: ProviderPageInput,
-    ): Promise<ProviderInventoryLevelPage> {
-      return page(snapshot.levels, input);
-    },
-    async setAvailableLevel(input) {
-      written.push(input);
+    async fetchAvailability(input) {
+      availabilityInputs.push(input);
+      const warehouseStock = stock.get(input.warehouseId);
+      const available: Record<string, number> = {};
+      for (const sku of input.skus) {
+        available[sku] = warehouseStock?.get(sku) ?? defaultStock;
+      }
+      return { warehouseId: input.warehouseId, available };
     },
   };
-}
-
-export function createFakeInventorySourceRegistry(
-  sources: Partial<Record<string, InventorySource>>,
-): InventorySourceRegistry {
-  return {
-    get(provider) {
-      const source = sources[provider];
-      if (!source) throw new Error(`No fake source for ${provider}`);
-      return source;
-    },
-  };
+  return Object.assign(base, overrides, {
+    submitted,
+    cancelled,
+    availability: availabilityInputs,
+    stock,
+    defaultStock,
+  });
 }

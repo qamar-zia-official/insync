@@ -158,8 +158,6 @@ export function createShopifyRoutes(): Hono<AppEnv> {
       });
     }
 
-    console.log("got into the route");
-
     try {
       const tokenResponse = await fetch(
         `https://${shop}/admin/oauth/access_token`,

@@ -36,7 +36,6 @@ export interface ShopifyOAuthConnector {
 export function assertShopDomain(shop: string): string {
   const normalized = normalizeShopDomain(shop);
   if (!SHOP_DOMAIN_PATTERN.test(normalized)) {
-    console.log("Invalid shop");
     throw new AppError("validation_failed", {
       context: { reason: "invalid_shop_domain" },
     });

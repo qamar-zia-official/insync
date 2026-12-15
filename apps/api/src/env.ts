@@ -7,12 +7,21 @@ const EnvSchema = z.object({
   API_PORT: z.coerce.number().int().positive().max(65535).default(3000),
   DATABASE_URL: z.string().min(1),
   OPERATOR_API_TOKEN: z.string().min(16).optional(),
-  LOW_STOCK_THRESHOLD: z.coerce.number().int().min(0).default(5),
   WEB_APP_URL: z.string().url().optional(),
   SHOPIFY_CLIENT_ID: z.string().min(1),
   SHOPIFY_CLIENT_SECRET: z.string().min(1),
   SHOPIFY_WEBHOOK_SECRET: z.string().min(1),
   SHOPIFY_APP_HOST: z.string().min(1).optional(),
+  WMS_WEBHOOK_SECRET: z.string().min(1),
+  WMS_WAREHOUSE_ID: z.string().min(1).default("mock-warehouse"),
+  SHIPPO_API_TOKEN: z.string().min(1).optional(),
+  MAPBOX_ACCESS_TOKEN: z.string().min(1).optional(),
+  RESEND_API_KEY: z.string().min(1).optional(),
+  NOTIFY_EMAIL: z.string().email().optional(),
+  NOTIFY_FROM_EMAIL: z.string().email().optional(),
+  TIKTOK_APP_KEY: z.string().min(1).optional(),
+  TIKTOK_APP_SECRET: z.string().min(1).optional(),
+  TIKTOK_SERVICE_ID: z.string().min(1).optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema> & {

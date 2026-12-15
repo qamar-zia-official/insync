@@ -23,7 +23,7 @@ export interface RevokePendingInstallsInput {
 export interface ClaimPendingInstallRecordInput {
   readonly provider: ProviderKey;
   readonly state: string;
-  readonly externalId: string;
+  readonly externalId?: string;
   readonly callbackHost: string | null;
   readonly providerTimestamp: number | null;
   readonly at: string;

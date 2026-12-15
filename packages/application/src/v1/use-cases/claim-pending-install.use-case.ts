@@ -11,7 +11,7 @@ export interface ClaimPendingInstallDeps {
 export interface ClaimPendingInstallInput {
   readonly provider: ProviderKey;
   readonly state: string;
-  readonly externalId: string;
+  readonly externalId?: string;
   readonly callbackHost: string | null;
   readonly providerTimestamp: number | null;
 }
@@ -32,7 +32,9 @@ export function createClaimPendingInstall(
   deps: ClaimPendingInstallDeps,
 ): ClaimPendingInstall {
   return async function claimPendingInstall(input) {
-    const identity = toChannelIdentity(input.provider, input.externalId);
+    const identity = input.externalId
+      ? toChannelIdentity(input.provider, input.externalId)
+      : { provider: input.provider };
     const install = await deps.pendingInstalls.claim({
       ...identity,
       state: input.state,

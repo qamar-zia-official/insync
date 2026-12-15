@@ -291,3 +291,172 @@ Entry format:
   successful; API tests 17/17 passing.
 - **Known limitations / follow-up:** Recovery relies on the available session history; review
   the restored files before committing. No database or live Shopify verification was performed.
+
+## 2026-12-07 — TikTok Shop v1 inventory connector and OAuth
+
+- **What changed:**
+  - Added `packages/integrations/src/tiktok-shop/v1/` with runtime config, request signing,
+    signed REST transport, Zod provider schemas, translation, inventory source, OAuth connector
+    and webhook connector.
+  - Implemented the `InventorySource` port for TikTok Shop: product search, sales warehouses,
+    inventory levels, full snapshots, cursor pages and `setAvailableLevel`.
+  - Added TikTok Shop access-token refresh near expiry and in-memory `shop_cipher` resolution
+    through Get Authorized Shops.
+  - Added seller authorization URLs (global and US), code exchange, token refresh and authorized
+    shop verification.
+  - Added `GET /tiktok/install` and `GET /tiktok/callback` with the durable pending-install
+    lifecycle, plus `POST /v1/webhooks/tiktok`.
+  - Added authenticated provider read routes under
+    `/v1/organizations/:organizationId/channels/:channelId/tiktok/{products,locations,levels,inventory}`.
+  - Made `ClaimPendingInstall` accept an omitted `externalId` so TikTok can claim by state only;
+    Shopify still claims by state + provider + shop.
+  - Added optional `TIKTOK_APP_KEY`, `TIKTOK_APP_SECRET` and `TIKTOK_SERVICE_ID` configuration,
+    container wiring, package exports and env passthrough.
+  - Removed leftover Shopify debug logging.
+- **Why:** Extend the inventory subsystem to a second provider without exposing provider-specific
+  payloads to the domain or application layers, and reuse the existing pending-install, webhook
+  claim and provider-read patterns.
+- **Modules / versions affected:** `@repo/integrations` (new TikTok Shop v1 connector and tests),
+  `@repo/application` (optional pending-install claim identity and fake), `@repo/db` (conditional
+  external-id claim filter), `apps/api` (composition, env, OAuth routes, webhook and provider
+  routes, tests), docs. V1 only; no existing v1 contract was replaced.
+- **Contract / schema / migration implications:** No database schema or migration change.
+  `ClaimPendingInstallInput.externalId` and `ClaimPendingInstallRecordInput.externalId` are now
+  optional; when omitted the repository claims by state/provider only. The unique pending-install
+  state constraint still enforces one claim. No public response shape changed.
+- **Tests / verification performed:** `bunx turbo run typecheck test` — 12/12 tasks successful;
+  `bunx turbo run lint` — 2/2 tasks successful. Test counts: domain 4, contracts 5,
+  application 16, integrations 18 (TikTok signing vector, OAuth, inventory pagination/update,
+  webhook HMAC), api 22 (TikTok OAuth and provider routes). No live TikTok Shop request was made.
+- **Known limitations / follow-up:** TikTok Shop inventory-changed webhooks (type 71) are
+  acknowledged but not applied because the payload has no per-warehouse quantities; use
+  `POST /sync`. The `shop_cipher` cache is per process and not persisted. `/tiktok/install` is
+  public and relies on the pending-install state for the callback. The pending-install migration
+  remains unapplied to a database.
+
+## 2026-12-11 — Fulfillment V1 pivot: orders, WMS submission, shipments, exceptions
+
+- **What changed:**
+  - Replaced the inventory V1 subsystem with an order-fulfillment slice; inventory tables,
+    schemas, ports, use cases, provider sync, and API routes were removed.
+  - Added domain order lifecycle (`received → submitted → accepted → picking → packed → shipped
+    → delivered`, plus `cancelled`/`failed`), transition rules, order/event/shipment/exception/
+    WMS-event records, and channel record types.
+  - Added V1 order/exception/WMS contracts: intake, list, detail, submit, cancel, exception
+    resolution, and a discriminated WMS event payload.
+  - Added application ports and use cases for order ingestion, WMS submission, cancellation,
+    WMS event application, provider order webhooks, order listing/detail, and exception
+    listing/resolution.
+  - Added DB schema/repositories for `orders`, `order_items`, `order_events`, `shipments`,
+    `order_exceptions`, and `wms_events`; order creation is idempotent and status changes are
+    compare-and-set.
+  - Reworked Shopify webhooks from inventory topics to `orders/create`, `orders/updated`,
+    `orders/cancelled`, and `orders/delete`; retained OAuth/channel credentials.
+  - Reworked TikTok Shop webhooks for order status changes; cancellations work directly, other
+    statuses use an optional injected order fetcher.
+  - Added a mock WMS adapter and an HMAC-verified WMS webhook verifier.
+  - Replaced inventory provider/sync routes with `/v1/orders`, `/v1/exceptions`, and
+    `/v1/webhooks/wms`; kept `/v1/organizations` and the Shopify/TikTok OAuth routes.
+  - Updated env/Turbo passthrough: added `WMS_WEBHOOK_SECRET` and `WMS_WAREHOUSE_ID`, removed
+    `LOW_STOCK_THRESHOLD`.
+  - Reworked documentation: `docs/FULFILLMENT.md` replaces `docs/INVENTORY.md`;
+    `docs/ARCHITECTURE.md`, root `ARCHITECTURE.md`, and `packages/db/ARCHITECTURE.md` and
+    `packages/application/ARCHITECTURE.md` now describe the fulfillment slice.
+- **Why:** The product is an order fulfillment platform, not an inventory dashboard. The pivot
+  implements the post-order workflow required by AGENTS stages 1–3 and parts of 8–9 while
+  keeping provider transport behind ports and preserving version isolation.
+- **Modules / versions affected:** `@repo/domain`, `@repo/contracts`, `@repo/application`,
+  `@repo/db`, `@repo/integrations`, `@repo/api`, docs, env/Turbo config. V1 only; Shopify/TikTok
+  webhook payload interpretation changed within the unreleased V1 (no external V1 consumer was
+  released). OAuth/pending-install/channel code remains.
+- **Contract / schema / migration implications:** Migration
+  `packages/db/drizzle/20261211094506_even_human_robot` creates the fulfillment tables, indexes,
+  and foreign keys, then drops the inventory tables. Public routes replaced inventory read/sync
+  routes with order/exception routes. New required env: `WMS_WEBHOOK_SECRET`; optional
+  `WMS_WAREHOUSE_ID` (default `mock-warehouse`).
+- **Tests / verification performed:** `bunx turbo run typecheck` — 7/7 tasks successful;
+  `bunx turbo run test` — 5/5 packages successful: domain 4, contracts 7, application 13,
+  integrations 14, api 17 (55 tests; includes order route auth/validation/intake). `bunx turbo run lint` — 2/2 tasks successful. Migration SQL
+  was generated and inspected; it was not applied to a live database.
+- **Known limitations / follow-up:** The mock WMS is in-memory and submissions are lost on
+  restart. Submission is synchronous in the ingest request; durable background workflows and
+  retries are not implemented. TikTok non-cancellation order statuses are ignored until a
+  `TikTokShopOrderFetcher` is wired. A WMS event that crashes after claiming but before marking
+  processed blocks the same event id on retry. No DB integration suite or live provider/WMS
+  end-to-end test exists. Allocation, consolidation, carrier selection, tracking ingestion,
+  notifications, dashboard fulfillment UI, and returns remain unbuilt.
+
+## 2026-12-15 — Fulfillment pipeline: allocation, Shippo shipping, Mapbox distances, Resend notifications
+
+- **What changed:**
+  - Added the allocation engine (`allocateOrder`): per-SKU WMS stock availability, optional
+    Mapbox driving distances, single-warehouse and greedy nearest-first split candidates, and a
+    ranked selection (fewest groups, then distance) persisted as the order's fulfillment plan
+    with an `allocated` event.
+  - Added per-organization warehouse registry (domain record, DB table, repository, API routes
+    under `/v1/organizations/:organizationId/warehouses`).
+  - Extended submission to submit each planned group to the WMS as its own WMS order.
+  - Added carrier selection (`selectShipment`): on the WMS `packed` event the order is quoted
+    through Shippo, a rate is selected by the order's shipping preference
+    (`cheapest`/`fastest`/`balanced` with a $10/day heuristic), the label is purchased, and the
+    shipment is stored as `label_created` with carrier/tracking details.
+  - Added real integrations: Shippo (rates, label purchase, tracking fetch; validated with Zod,
+    stable error codes), Mapbox (geocoding + directions-matrix distance), and Resend (email
+    notifications, plus a logging no-op sender).
+  - Added `POST /v1/webhooks/shippo`: Shippo tracking webhooks are unsigned, so the body is only
+    used to identify the tracking number and the status is re-fetched from the Shippo API before
+    any state change (`DELIVERED` → order delivered, `FAILURE` → shipment exception).
+  - Added email notifications on label creation, WMS `shipped`, and `delivered` through Resend.
+  - Added DB migration `20261215052444_mixed_bishop` (warehouses table + `shipping_preference`
+    and `fulfillment_plan` columns on `orders`, additive).
+  - Recovered the lost TikTok Shop integration package and OAuth routes (untracked files were
+    missing from the working tree): config, signer, client, OAuth connector, order webhook
+    connector, tests, and `/tiktok/install` + `/tiktok/callback` routes.
+  - Updated env (`SHIPPO_API_TOKEN`, `MAPBOX_ACCESS_TOKEN`, `RESEND_API_KEY`, `NOTIFY_EMAIL`,
+    `NOTIFY_FROM_EMAIL`), Turbo passthrough, `.env.example`, and the fulfillment/architecture
+    docs.
+- **Why:** Complete AGENTS stages 4–9 for the initial pipeline: warehouse allocation, group
+  consolidation, rule-based selection, carrier selection with real shipping APIs, tracking
+  ingestion, and notifications — using real providers (Shippo/Mapbox/Resend) that have free
+  tiers, and keeping the mock WMS for inventory/fulfillment until a real 3PL contract exists.
+- **Modules / versions affected:** `@repo/domain`, `@repo/contracts`, `@repo/application`,
+  `@repo/db`, `@repo/integrations`, `@repo/api`, docs, env/Turbo config. V1 only; changes are
+  additive to the unreleased V1 (new optional fields and endpoints, no removed contracts).
+- **Contract / schema / migration implications:** Migration
+  `packages/db/drizzle/20261215052444_mixed_bishop` is additive. Order intake accepts an optional
+  `shippingPreference`; order responses add `shippingPreference` and `fulfillmentPlan`. New
+  public endpoints: warehouse create/list, order allocate, and the Shippo tracking webhook.
+- **Tests / verification performed:** `bunx turbo run typecheck test lint` — 14/14 tasks
+  successful. Test counts: domain 4, contracts 11, application 19, integrations 25 (Shippo,
+  Mapbox, Resend, TikTok signer/OAuth/webhook, Shopify webhooks), api 20 (order routes, Shippo
+  webhook, TikTok/Shopify OAuth). 79 tests total. No live Shippo/Mapbox/Resend call was made;
+  integrations are covered with fake fetch adapters.
+- **Known limitations / follow-up:** Label purchase and rating use the first planned group's
+  warehouse for the whole order; per-group (multi-parcel) rating is not implemented. The mock
+  WMS is in-memory. Shippo webhook verification relies on API re-fetches. Notifications go to a
+  single configured inbox. Allocation runs synchronously in the ingest request; no durable
+  background workflow yet. The TikTok Shop signing vector test now uses an inline HMAC
+  expectation (the original documented vector was lost with the package).
+
+## 2026-12-15 — AppError prints its full detail for inspection
+
+- **What changed:** `AppError` (packages/domain/src/errors/app-error.ts) now builds a detailed
+  `message` at construction: `<safe message> [code=<code> retryable=<bool> <sorted key=value
+  context>] <- causedBy <cause chain>`. Because the detail is the real `message`, stack traces,
+  `toString()`, `console.log()` and uncaught-error output all carry it. Long context values are
+  truncated (300 chars/value, 2000 chars/message). Added `publicMessage` (the former generic
+  message) for client-facing surfaces, `toJSON()` for structured logging, and an `override
+  toString()`. The API error envelope (`apps/api/src/lib/errors.ts`) now uses `publicMessage`
+  and the `request.failed` log includes the error `context` as `errorContext`. Added
+  `packages/domain/src/errors/app-error.test.ts` (8 tests).
+- **Why:** Errors carried rich `context` (operation, provider, status, warehouse ids, provider
+  codes) that was invisible when printed, making faults hard to inspect from logs.
+- **Modules / versions affected:** `@repo/domain` (error class + tests), `apps/api` (error
+  envelope + request log). No v1 contract change: the HTTP error envelope shape and its generic
+  messages are unchanged; only internal printed/logged representation changed.
+- **Contract / schema / migration implications:** None. `ErrorBody` still uses stable codes and
+  generic messages; nothing client-visible leaks internal context.
+- **Tests / verification performed:** `bunx turbo run typecheck test lint` — 14/14 tasks
+  successful; 80 tests total (domain 12, contracts 11, application 19, integrations 25, api 20).
+- **Known limitations / follow-up:** `describeFault` still returns only the code for structured
+  log fields; use-case loggers could carry `error.context` too if richer fault logs are needed.

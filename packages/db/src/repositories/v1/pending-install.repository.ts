@@ -74,7 +74,9 @@ export function createPendingInstallRepository(
           and(
             eq(pendingInstalls.state, input.state),
             eq(pendingInstalls.provider, input.provider),
-            eq(pendingInstalls.externalId, input.externalId),
+            input.externalId
+              ? eq(pendingInstalls.externalId, input.externalId)
+              : undefined,
             eq(pendingInstalls.status, "pending"),
             gt(pendingInstalls.expiresAt, now),
           ),

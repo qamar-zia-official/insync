@@ -6,6 +6,7 @@ import type { Env } from "./env";
 import { onError, notFound } from "./lib/errors";
 import type { App, AppEnv } from "./lib/types";
 import { createShopifyRoutes } from "./routes/shopify";
+import { createTikTokRoutes } from "./routes/tiktok";
 import { createV1Router } from "./v1/router";
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
@@ -59,6 +60,7 @@ export function createApp(env: Env, logger: Logger): App {
   );
 
   app.route("/", createShopifyRoutes());
+  app.route("/", createTikTokRoutes());
   app.route("/v1", createV1Router());
 
   app.onError(onError);

@@ -6,6 +6,7 @@ const base = {
   SHOPIFY_CLIENT_ID: "client-id",
   SHOPIFY_CLIENT_SECRET: "client-secret",
   SHOPIFY_WEBHOOK_SECRET: "webhook-secret",
+  WMS_WEBHOOK_SECRET: "wms-webhook-secret",
 };
 
 describe("loadEnv", () => {
@@ -14,7 +15,7 @@ describe("loadEnv", () => {
     expect(env.API_PORT).toBe(3000);
     expect(env.NODE_ENV).toBe("development");
     expect(env.SHOPIFY_APP_HOST).toBe("localhost:3000");
-    expect(env.LOW_STOCK_THRESHOLD).toBe(5);
+    expect(env.WMS_WAREHOUSE_ID).toBe("mock-warehouse");
   });
 
   test("honours explicit host and port", () => {

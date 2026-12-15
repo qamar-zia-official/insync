@@ -7,11 +7,6 @@ export {
   type ShopifyCredentialsResolver,
   type ShopifyRuntimeConfig,
 } from "./config";
-export { externalIdFromGid, toGid } from "./inventory.translate";
-export {
-  createShopifyInventorySource,
-  type ShopifyInventorySourceConfig,
-} from "./inventory.connector";
 export {
   createShopifyOAuthConnector,
   assertShopDomain,

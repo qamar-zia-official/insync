@@ -1,22 +1,24 @@
 import type {
-  InventoryLevelRecord,
-  LocationRecord,
-  ProductRecord,
-  ProductVariantRecord,
   ChannelRecord,
+  OrderEventRecord,
+  OrderExceptionRecord,
+  OrderItemRecord,
+  OrderRecord,
   OrganizationRecord,
   PendingInstallRecord,
-  SyncRunRecord,
+  ShipmentRecord,
+  WarehouseRecord,
 } from "@repo/domain";
 import type {
-  InventoryLevelRow,
-  InventoryLocationRow,
-  InventoryProductRow,
-  InventorySyncRunRow,
-  InventoryVariantRow,
   ChannelRow,
+  OrderEventRow,
+  OrderExceptionRow,
+  OrderItemRow,
+  OrderRow,
   OrganizationRow,
   PendingInstallRow,
+  ShipmentRow,
+  WarehouseRow,
 } from "../../schema/schema";
 
 export function toIso(value: Date | null): string | null {
@@ -76,72 +78,103 @@ export function toPendingInstallRecord(
   };
 }
 
-export function toProductRecord(
-  row: InventoryProductRow,
-  variants: readonly InventoryVariantRow[],
-): ProductRecord {
+export function toOrderItemRecord(row: OrderItemRow): OrderItemRecord {
   return {
     id: row.id,
-    externalId: row.externalId,
-    title: row.title,
-    status: row.status,
-    updatedAt: toIso(row.providerUpdatedAt),
-    variants: variants.map(toVariantRecord),
-  };
-}
-
-export function toVariantRecord(row: InventoryVariantRow): ProductVariantRecord {
-  return {
-    id: row.id,
-    productId: row.productId,
-    externalId: row.externalId,
-    title: row.title,
     sku: row.sku,
-    inventoryItemExternalId: row.inventoryItemExternalId,
-    tracked: row.tracked,
+    title: row.title,
+    quantity: row.quantity,
+    unitPriceCents: row.unitPriceCents,
   };
 }
 
-export function toLocationRecord(row: InventoryLocationRow): LocationRecord {
+export function toOrderRecord(
+  row: OrderRow,
+  items: readonly OrderItemRow[],
+): OrderRecord {
   return {
     id: row.id,
-    externalId: row.externalId,
-    name: row.name,
-    isActive: row.isActive,
-  };
-}
-
-export function toLevelRecord(
-  row: InventoryLevelRow,
-  variantExternalId: string | null,
-  locationExternalId: string,
-): InventoryLevelRecord {
-  return {
-    id: row.id,
-    variantExternalId,
-    inventoryItemExternalId: row.inventoryItemExternalId,
-    locationExternalId,
-    available: row.available,
-    providerUpdatedAt: toIso(row.providerUpdatedAt),
-    syncedAt: row.syncedAt.toISOString(),
-  };
-}
-
-export function toSyncRunRecord(row: InventorySyncRunRow): SyncRunRecord {
-  return {
-    id: row.id,
+    organizationId: row.organizationId,
     channelId: row.channelId,
-    provider: row.provider,
-    trigger: row.trigger as SyncRunRecord["trigger"],
-    status: row.status as SyncRunRecord["status"],
-    counts: {
-      products: row.products,
-      variants: row.variants,
-      locations: row.locations,
-      levels: row.levels,
-    },
-    error: row.error,
-    startedAt: row.startedAt.toISOString(),
-    finishedAt: toIso(row.finishedAt),
+    source: row.source as OrderRecord["source"],
+    externalOrderId: row.externalOrderId,
+    status: row.status as OrderRecord["status"],
+    customerName: row.customerName,
+    customerEmail: row.customerEmail,
+    shippingAddress: row.shippingAddress,
+    currency: row.currency,
+    totalAmountCents: row.totalAmountCents,
+    warehouseId: row.warehouseId,
+    wmsOrderId: row.wmsOrderId,
+    shippingPreference: row.shippingPreference,
+    fulfillmentPlan: row.fulfillmentPlan,
+    items: items.map(toOrderItemRecord),
+    receivedAt: row.receivedAt.toISOString(),
+    submittedAt: toIso(row.submittedAt),
+    shippedAt: toIso(row.shippedAt),
+    deliveredAt: toIso(row.deliveredAt),
+    cancelledAt: toIso(row.cancelledAt),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function toOrderEventRecord(row: OrderEventRow): OrderEventRecord {
+  return {
+    id: row.id,
+    orderId: row.orderId,
+    type: row.type as OrderEventRecord["type"],
+    fromStatus: row.fromStatus as OrderEventRecord["fromStatus"],
+    toStatus: row.toStatus as OrderEventRecord["toStatus"],
+    message: row.message,
+    actor: row.actor,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function toShipmentRecord(row: ShipmentRow): ShipmentRecord {
+  return {
+    id: row.id,
+    orderId: row.orderId,
+    carrier: row.carrier,
+    service: row.service,
+    trackingNumber: row.trackingNumber,
+    trackingUrl: row.trackingUrl,
+    status: row.status as ShipmentRecord["status"],
+    shippedAt: toIso(row.shippedAt),
+    deliveredAt: toIso(row.deliveredAt),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function toExceptionRecord(
+  row: OrderExceptionRow,
+): OrderExceptionRecord {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    orderId: row.orderId,
+    type: row.type as OrderExceptionRecord["type"],
+    status: row.status as OrderExceptionRecord["status"],
+    message: row.message,
+    details: row.details,
+    resolutionNote: row.resolutionNote,
+    resolvedBy: row.resolvedBy,
+    resolvedAt: toIso(row.resolvedAt),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function toWarehouseRecord(row: WarehouseRow): WarehouseRecord {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    name: row.name,
+    address: row.address,
+    active: row.active,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }

@@ -2,12 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   createCapturingLogger,
   createFakeChannelRepository,
-  createFakeInventoryRepository,
   createFakeOrganizationRepository,
-  createFakeWebhookEventRepository,
-  createFixedClock,
 } from "../../testing";
-import { createApplyInventoryWebhook } from "./apply-inventory-webhook.use-case";
 import { createConnectChannel } from "./connect-channel.use-case";
 import { createCreateOrganization } from "./create-organization.use-case";
 
@@ -67,37 +63,5 @@ describe("connectChannel", () => {
         refreshToken: null,
         expiresAt: null,
       });
-  });
-});
-
-describe("applyInventoryWebhook routing", () => {
-  test("acknowledges an event for an unknown channel without claiming it", async () => {
-    const webhookEvents = createFakeWebhookEventRepository();
-    const apply = createApplyInventoryWebhook({
-      inventory: createFakeInventoryRepository(),
-      channels: createFakeChannelRepository(),
-      webhookEvents,
-      clock: createFixedClock(new Date("2026-11-02T00:00:00.000Z")),
-      logger: createCapturingLogger(),
-    });
-
-    const outcome = await apply({
-      provider: "shopify",
-      externalId: "missing.myshopify.com",
-      deliveryId: "delivery-1",
-      eventId: null,
-      topic: "inventory_levels/update",
-      event: {
-        kind: "inventory_level_updated",
-        inventoryItemExternalId: "300",
-        locationExternalId: "400",
-        available: 1,
-        updatedAt: null,
-      },
-      traceId: "trace-1",
-    });
-
-    expect(outcome).toEqual({ kind: "unknown_channel" });
-    expect(webhookEvents.claimed.size).toBe(0);
   });
 });

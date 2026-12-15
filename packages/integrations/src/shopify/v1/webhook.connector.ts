@@ -1,30 +1,21 @@
-
 import { AppError } from "@repo/domain";
 import type {
-  InventoryWebhookConnector,
-  InventoryWebhookEvent,
-  VerifiedWebhook,
-  WebhookVerification,
+  OrderWebhookConnector,
+  OrderWebhookEvent,
+  OrderWebhookVerification,
+  VerifiedOrderWebhook,
 } from "@repo/application/v1";
 import type { z } from "zod";
 import { normalizeShopDomain } from "./config";
 import {
-  InventoryItemUpdatePayloadSchema,
-  LevelConnectPayloadSchema,
-  LevelDisconnectPayloadSchema,
-  LevelUpdatePayloadSchema,
-  LocationDeletePayloadSchema,
-  LocationPayloadSchema,
-  ProductDeletePayloadSchema,
-  ProductPayloadSchema,
+  OrderDeletePayloadSchema,
+  OrderPayloadSchema,
 } from "./webhook.provider-schema";
-import {
-  toProviderLocation,
-  toProviderProduct,
-} from "./webhook.translate";
+import { toOrderWebhookOrder } from "./webhook.translate";
 
 export interface ShopifyWebhookConnectorConfig {
   readonly webhookSecret: string;
+  readonly now?: () => Date;
 }
 
 const HMAC_HEADER = "x-shopify-hmac-sha256";
@@ -104,9 +95,11 @@ function parsePayload<T>(
 
 export function createShopifyWebhookConnector(
   config: ShopifyWebhookConnectorConfig,
-): InventoryWebhookConnector {
+): OrderWebhookConnector {
+  const now = config.now ?? (() => new Date());
+
   return {
-    async verify(input): Promise<WebhookVerification> {
+    async verify(input): Promise<OrderWebhookVerification> {
       const signature = input.headers[HMAC_HEADER];
       const topic = input.headers[TOPIC_HEADER];
       const shop = input.headers[SHOP_HEADER];
@@ -126,114 +119,60 @@ export function createShopifyWebhookConnector(
         return { ok: false, reason: "invalid_signature" };
       }
 
-      return {
-        ok: true,
-        value: {
-          provider: "shopify",
-          externalId: normalizeShopDomain(shop),
-          deliveryId,
-          eventId,
-          topic,
-        },
+      const value: VerifiedOrderWebhook = {
+        provider: "shopify",
+        externalId: normalizeShopDomain(shop),
+        deliveryId,
+        eventId,
+        topic,
       };
+      return { ok: true, value };
     },
 
-    parse(input): InventoryWebhookEvent {
+    async parse(input: {
+      readonly rawBody: string;
+      readonly verified: VerifiedOrderWebhook;
+    }): Promise<OrderWebhookEvent> {
       const { topic } = input.verified;
       switch (topic) {
-        case "inventory_levels/update": {
+        case "orders/create":
+        case "orders/updated": {
           const payload = parsePayload(
-            LevelUpdatePayloadSchema,
+            OrderPayloadSchema,
             input.rawBody,
             topic,
           );
           return {
-            kind: "inventory_level_updated",
-            inventoryItemExternalId: payload.inventory_item_id,
-            locationExternalId: payload.location_id,
-            available: payload.available,
-            updatedAt: payload.updated_at ?? null,
+            kind: "order_upserted",
+            order: toOrderWebhookOrder(payload),
+            occurredAt: payload.created_at ?? now().toISOString(),
           };
         }
-        case "inventory_levels/connect": {
+        case "orders/cancelled": {
           const payload = parsePayload(
-            LevelConnectPayloadSchema,
+            OrderPayloadSchema,
             input.rawBody,
             topic,
           );
           return {
-            kind: "inventory_level_updated",
-            inventoryItemExternalId: payload.inventory_item_id,
-            locationExternalId: payload.location_id,
-            available: payload.available ?? 0,
-            updatedAt: payload.updated_at ?? null,
+            kind: "order_cancelled",
+            externalOrderId: payload.id,
+            reason: payload.cancel_reason ?? null,
+            occurredAt: payload.cancelled_at ?? now().toISOString(),
           };
         }
-        case "inventory_levels/disconnect": {
+        case "orders/delete": {
           const payload = parsePayload(
-            LevelDisconnectPayloadSchema,
+            OrderDeletePayloadSchema,
             input.rawBody,
             topic,
           );
           return {
-            kind: "level_disconnected",
-            inventoryItemExternalId: payload.inventory_item_id,
-            locationExternalId: payload.location_id,
+            kind: "order_cancelled",
+            externalOrderId: payload.id,
+            reason: payload.cancel_reason ?? null,
+            occurredAt: now().toISOString(),
           };
-        }
-        case "inventory_items/update": {
-          const payload = parsePayload(
-            InventoryItemUpdatePayloadSchema,
-            input.rawBody,
-            topic,
-          );
-          return {
-            kind: "inventory_item_updated",
-            inventoryItemExternalId: payload.id,
-            sku: payload.sku ?? undefined,
-            tracked: payload.tracked ?? undefined,
-          };
-        }
-        case "products/create":
-        case "products/update": {
-          const payload = parsePayload(
-            ProductPayloadSchema,
-            input.rawBody,
-            topic,
-          );
-          return {
-            kind: "product_upserted",
-            product: toProviderProduct(payload),
-          };
-        }
-        case "products/delete": {
-          const payload = parsePayload(
-            ProductDeletePayloadSchema,
-            input.rawBody,
-            topic,
-          );
-          return { kind: "product_deleted", productExternalId: payload.id };
-        }
-        case "locations/create":
-        case "locations/update": {
-          const payload = parsePayload(
-            LocationPayloadSchema,
-            input.rawBody,
-            topic,
-          );
-          return {
-            kind: "location_upserted",
-            location: toProviderLocation(payload),
-          };
-        }
-        case "locations/delete":
-        case "locations/deactivate": {
-          const payload = parsePayload(
-            LocationDeletePayloadSchema,
-            input.rawBody,
-            topic,
-          );
-          return { kind: "location_deleted", locationExternalId: payload.id };
         }
         case "app/uninstalled":
           return { kind: "channel_uninstalled" };

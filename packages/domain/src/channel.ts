@@ -20,7 +20,7 @@ export function toProviderKey(value: string): ProviderKey {
 /**
  * Provider-side identity of a channel, independent of the owning organization.
  * Webhooks can only establish this much; the organization is resolved from the
- * channel registry before any inventory write.
+ * channel registry before any order/fulfillment write.
  */
 
 export interface ChannelIdentity {
@@ -41,7 +41,7 @@ export function toChannelIdentity(
 /**
  * Tenant-safe scope. A channel is addressed by its organization *and* its
  * provider identity, so a caller can never reach another organization's
- * inventory by guessing an external id.
+ * order or credential by guessing an external id.
  */
 
 export interface ChannelScope extends ChannelIdentity {
