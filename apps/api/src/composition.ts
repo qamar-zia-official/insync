@@ -69,12 +69,6 @@ import {
   type ShopifyOAuthConnector,
 } from "@repo/integrations/shopify/v1";
 import {
-  createTikTokShopOAuthConnector,
-  createTikTokShopRuntime,
-  createTikTokShopWebhookConnector,
-  type TikTokShopOAuthConnector,
-} from "@repo/integrations/tiktok-shop/v1";
-import {
   createMockWms,
   createWmsWebhookVerifier,
   type WmsWebhookVerifier,
@@ -100,8 +94,6 @@ export interface Container {
   readonly logger: Logger;
   readonly shopifyOAuth: ShopifyOAuthConnector;
   readonly shopifyWebhooks: OrderWebhookConnector;
-  readonly tiktokOAuth: TikTokShopOAuthConnector | null;
-  readonly tiktokWebhooks: OrderWebhookConnector | null;
   readonly wmsWebhooks: WmsWebhookVerifier;
   readonly shipping: ShippingProvider | null;
   readonly distances: DistanceService | null;
@@ -147,11 +139,6 @@ export function createContainer(env: Env, logger: Logger): Container {
 
   const warehouses = createWarehouseRepository(db);
   const wms = createMockWms();
-
-  const tiktokRuntime =
-    env.TIKTOK_APP_KEY && env.TIKTOK_APP_SECRET
-      ? createTikTokShopRuntime(env.TIKTOK_APP_KEY, env.TIKTOK_APP_SECRET)
-      : null;
 
   const shipping: ShippingProvider | null = env.SHIPPO_API_TOKEN
     ? createShippoShippingProvider(createShippoRuntime(env.SHIPPO_API_TOKEN))
@@ -246,20 +233,6 @@ export function createContainer(env: Env, logger: Logger): Container {
     shopifyWebhooks: createShopifyWebhookConnector({
       webhookSecret: env.SHOPIFY_WEBHOOK_SECRET,
     }),
-    tiktokOAuth:
-      tiktokRuntime && env.TIKTOK_SERVICE_ID
-        ? createTikTokShopOAuthConnector({
-            runtime: tiktokRuntime,
-            serviceId: env.TIKTOK_SERVICE_ID,
-          })
-        : null,
-    tiktokWebhooks: tiktokRuntime
-      ? createTikTokShopWebhookConnector({
-          appKey: tiktokRuntime.appKey,
-          appSecret: tiktokRuntime.appSecret,
-          now: tiktokRuntime.now,
-        })
-      : null,
     wmsWebhooks: createWmsWebhookVerifier({
       secret: env.WMS_WEBHOOK_SECRET,
     }),
