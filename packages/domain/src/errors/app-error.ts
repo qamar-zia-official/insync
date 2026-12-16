@@ -186,10 +186,3 @@ export class AppError extends Error {
 export function isAppError(value: unknown): value is AppError {
   return value instanceof AppError;
 }
-
-throw new AppError("conflict", {
-  cause: "Something",
-  context: {
-    contenxt: "Contains something",
-  },
-});

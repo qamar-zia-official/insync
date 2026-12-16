@@ -11,12 +11,16 @@ import type {
 export interface MockWmsConfig {
   readonly now?: () => Date;
   readonly rejectWarehouseId?: string;
+
   /**
    * Seed stock as `warehouseId -> sku -> quantity`. Requested SKUs without an
    * entry fall back to `defaultStock`, so local development works without
    * seeding anything.
    */
-  readonly initialStock?: Readonly<Record<string, Readonly<Record<string, number>>>>;
+
+  readonly initialStock?: Readonly<
+    Record<string, Readonly<Record<string, number>>>
+  >;
   readonly defaultStock?: number;
 }
 
@@ -30,12 +34,10 @@ export function createMockWms(
   const now = config.now ?? (() => new Date());
   const submitted = new Map<string, string>();
   const stock = new Map<string, Map<string, number>>(
-    Object.entries(config.initialStock ?? {}).map(
-      ([warehouseId, entries]) => [
-        warehouseId,
-        new Map(Object.entries(entries)),
-      ],
-    ),
+    Object.entries(config.initialStock ?? {}).map(([warehouseId, entries]) => [
+      warehouseId,
+      new Map(Object.entries(entries)),
+    ]),
   );
   const defaultStock = config.defaultStock ?? 10;
 
