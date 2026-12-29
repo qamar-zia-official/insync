@@ -87,6 +87,9 @@ export function createMapboxDistanceService(
       runtime.apiBaseUrl,
     );
     url.searchParams.set("limit", "1");
+    // Constrain results to the address's country: without this an ambiguous
+    // street/city can resolve to another country entirely.
+    url.searchParams.set("country", address.countryCode.toLowerCase());
     url.searchParams.set("access_token", runtime.accessToken);
 
     const data = await mapboxFetch(runtime, url, "geocode");

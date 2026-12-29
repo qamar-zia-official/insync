@@ -19,6 +19,7 @@ export function createWebhookRoutes(): Hono<AppEnv> {
         "x-shopify-event-id": c.req.header("x-shopify-event-id"),
       },
     });
+
     if (!verification.ok) {
       throw new AppError("unauthenticated", {
         context: { reason: verification.reason },
@@ -29,6 +30,7 @@ export function createWebhookRoutes(): Hono<AppEnv> {
       rawBody,
       verified: verification.value,
     });
+
     const outcome = await container.useCases.applyOrderWebhook({
       provider: verification.value.provider,
       externalId: verification.value.externalId,

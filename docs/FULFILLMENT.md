@@ -1,7 +1,9 @@
 # Fulfillment V1
 
-This document describes the implemented order-fulfillment slice. Inventory projections, manual
-level adjustment, and provider sync were removed when the product pivoted to fulfillment.
+This document describes the implemented order-fulfillment slice, verified against the working
+tree on 2026-12-25. Inventory projections, manual level adjustment, and provider sync were
+removed when the product pivoted to fulfillment. For the guided walkthrough and engineering
+reasoning behind these behaviors, see [`docs/LEARNING-GUIDE.md`](./LEARNING-GUIDE.md).
 
 ## Lifecycle
 
@@ -31,9 +33,11 @@ engine:
 2. Queries stock availability for every ordered SKU through the WMS port.
 3. Computes driving distances from each warehouse to the destination (Mapbox, optional).
 4. Produces candidates: every single warehouse that can fulfill the whole order, plus one greedy
-   nearest-first split when no single warehouse suffices.
+   nearest-first split when distance data is configured (and the split covers all quantities).
 5. Selects a plan: fewest groups, then lowest total distance, and persists it as the order's
    fulfillment plan. Submission then sends each group to the WMS as its own WMS order.
+6. Availability is advisory, not reserved: stock is queried before allocation and nothing
+   locks units between that query and WMS submission.
 
 Warehouses are managed per organization:
 
@@ -45,7 +49,17 @@ Warehouses are managed per organization:
 Shipping preferences: `cheapest`, `fastest`, or `balanced` (cost + $10/day heuristic). The
 preference is set per intake request and stored on the order. When the WMS reports `packed`, the
 system quotes rates through **Shippo**, selects a rate by preference, purchases the label, and
-stores the shipment as `label_created` with tracking details.
+stores the shipment as `label_created` with tracking details. Today one quote covers the whole
+order from the first planned group's warehouse (per-group/multi-parcel rating is not
+implemented).
+
+If Shippo is not configured, has no rates, or quote/label purchase fails, `selectShipment`
+returns an outcome (`shipping_unavailable` / `carrier_failed`), logs, and appends an `order_event`
+describing the failure when a quote/purchase fails; **it does not create an exception row**.
+`applyWmsEvent` logs a warning for unsuccessful selection and still marks the WMS event claim
+processed. The order stays `packed` with no shipment until a new `packed` event or manual
+intervention. (`carrier_failed` exists in `EXCEPTION_TYPES` and console styles but is not
+currently inserted by any code.)
 
 Tracking: `POST /v1/webhooks/shippo` receives Shippo tracking notifications. Shippo does not
 sign its webhooks, so the payload is only used to identify the tracking number — the shipment
@@ -129,20 +143,23 @@ Response:
 ```
 
 A duplicate `(organizationId, source, externalOrderId)` returns `kind: "duplicate"` and does not
-create a second order. If it is already submitted, the submission result is `skipped`.
+create a second order. With `submitToWms: true`, allocation still runs: an existing order already
+past `received` makes `allocateOrder` return `invalid_status`, recorded as
+`submission: { kind: "failed", message: "allocation:invalid_status" }` while the order stays
+unchanged. `submission: "skipped"` only occurs in the edge case where the order is `received` yet
+already has a `wmsOrderId`.
 
 ## Webhooks
 
 | Path | Authentication | Event shape |
 | --- | --- | --- |
 | `POST /v1/webhooks/shopify` | `X-Shopify-Hmac-SHA256` HMAC-SHA256 base64 | Order topics from Shopify |
-| `POST /v1/webhooks/tiktok` | `Authorization` HMAC-SHA256 hex of `appKey + rawBody` | TikTok type `1` order status changes |
 | `POST /v1/webhooks/wms` | `X-WMS-Signature` HMAC-SHA256 hex of raw body | `WmsEventPayloadSchema` |
 | `POST /v1/webhooks/shippo` | none (untrusted; verified by API re-fetch) | Shippo tracking notifications |
 
 Webhook claims:
 
-- Shopify/TikTok: `(channel_id, delivery_id)` in `webhook_events`.
+- Shopify (and any future provider): `(channel_id, delivery_id)` in `webhook_events`.
 - WMS: `(organization_id, event_id)` in `wms_events`.
 
 Duplicate deliveries are acknowledged as `duplicate` without repeating work.
@@ -164,11 +181,32 @@ the WMS does not retry forever.
 
 ## Exceptions
 
-Types: `wms_rejected`, `wms_failed`, `wms_event_invalid`, `invalid_transition`,
-`cancellation_failed`, `unknown_order`.
+`EXCEPTION_TYPES`: `wms_rejected`, `wms_failed`, `allocation_failed`, `carrier_failed`,
+`wms_event_invalid`, `invalid_transition`, `cancellation_failed`, `unknown_order`.
 
-Statuses: `open`, `resolved`, `dismissed`. Only open exceptions can be resolved. Resolving an
-already-terminal exception returns `not_found` from the current repository update.
+Created by current code: `wms_rejected` (WMS submission rejected), `wms_failed` (WMS submission
+threw), `allocation_failed` (no active warehouse / insufficient stock during ingest),
+`invalid_transition` (WMS event not allowed from current status), `cancellation_failed` (WMS
+cancel rejected or threw), and `unknown_order` (cancellation webhook for an order we don't
+have). Defined but never inserted today: `carrier_failed`, `wms_event_invalid`.
+
+Statuses: `open`, `resolved`, `dismissed`. Only open exceptions can be resolved; resolving an
+already-terminal or missing exception returns `not_found` from the current repository update.
+The console styles every type exhaustively, so adding a type is a compile-time reminder.
+
+## Channels and OAuth installs
+
+- `GET /shopify/install?shop=…&org=…` creates a durable `pending_installs` row (unique random
+  state, scopes, redirect URI, 10-minute expiry; older pending rows for the same org/provider/
+  shop are revoked) and redirects to Shopify OAuth.
+- `GET /shopify/callback` verifies Shopify's query HMAC, atomically claims the pending row
+  (`pending → processing` where unexpired), exchanges the code for an access token, registers
+  the webhook topics at `${SHOPIFY_WEBHOOK_BASE_URL ?? WEB_APP_URL}/v1/webhooks/shopify`
+  (422 "already been taken" counts as success), connects the channel + credentials, and marks
+  the install `consumed`. Errors record the install as `failed` with a fault code reason.
+- Known limitations: install initiation is public (no authenticated dashboard user), the
+  `ShopifyOAuthConnector` wired in composition is not called by routes, and crashed
+  `processing` installs are not swept automatically.
 
 ## Database
 
@@ -176,11 +214,17 @@ already-terminal exception returns `not_found` from the current repository updat
   `warehouse_id`, `wms_order_id`, `shipping_preference`, and `fulfillment_plan`.
 - `warehouses`: per-organization fulfillment locations with shipping addresses.
 - `order_items`: order line snapshots.
-- `order_events`: append-only status/audit history.
+- `order_events`: append-only status/audit history (order transitions and shipping-failure
+  notes; `exception_opened`/`exception_resolved` event types exist but are not emitted yet).
 - `shipments`: unique `order_id`; carrier/tracking/status.
 - `order_exceptions`: organization-scoped operational queue.
 - `wms_events`: idempotency claims for WMS deliveries.
-- `webhook_events`: idempotency claims for Shopify/TikTok deliveries.
+- `webhook_events`: idempotency claims for provider deliveries (Shopify today).
+- `pending_installs`: durable OAuth install intents (`organizations`, `channels`,
+  `channel_credentials` hold tenants/channels/tokens).
+- Webhook deliverability caveat: a `failed` or stuck `processing` claim row still conflicts on
+  retry with the same delivery/event id and is acknowledged as a duplicate; retry/reclaim is
+  not implemented.
 
 ## Configuration
 
@@ -188,17 +232,22 @@ already-terminal exception returns `not_found` from the current repository updat
 | --- | --- | --- |
 | `DATABASE_URL` | yes | PostgreSQL connection string |
 | `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, `SHOPIFY_WEBHOOK_SECRET` | yes | Shopify OAuth and webhook verification |
-| `TIKTOK_APP_KEY`, `TIKTOK_APP_SECRET`, `TIKTOK_SERVICE_ID` | no | TikTok Shop OAuth/webhooks |
 | `WMS_WEBHOOK_SECRET` | yes | WMS webhook HMAC verification |
 | `WMS_WAREHOUSE_ID` | no | Default warehouse, default `mock-warehouse` |
+| `SHOPIFY_APP_HOST` | no | OAuth connector host (default `localhost:${API_PORT}`; connector currently unused by routes) |
+| `SHOPIFY_WEBHOOK_BASE_URL` | no | Public base URL where Shopify registers webhooks (falls back to `WEB_APP_URL`) |
+| `API_PORT` | no | API listen port; code default 3000 (`.env.example` uses 4000) |
 | `SHIPPO_API_TOKEN` | no | Shippo shipping rates/labels/tracking |
 | `MAPBOX_ACCESS_TOKEN` | no | Mapbox geocoding + driving distances |
-| `RESEND_API_KEY`, `NOTIFY_EMAIL`, `NOTIFY_FROM_EMAIL` | no | Email notifications |
-| `OPERATOR_API_TOKEN` | production | Bearer token for operator routes |
+| `RESEND_API_KEY`, `NOTIFY_EMAIL`, `NOTIFY_FROM_EMAIL` | no | Email notifications (single static recipient; default from `onboarding@resend.dev`) |
+| `OPERATOR_API_TOKEN` | production | Bearer token for operator routes (>=16 chars; dev may omit → `dev`) |
+| `WEB_APP_URL` | no | CORS allowlist + OAuth/webhook URL fallback |
 
 ## Deferred
 
 Human approval for expensive or ambiguous fulfillment decisions and AI-assisted policy ranking
 are not implemented. Returns remain future scope. The mock WMS is in-memory and intended for
 local development and tests; replace it through the `WarehouseManagementSystem` port when a real
-provider is integrated.
+provider is integrated. Durable background workflows, retries, inventory reservations,
+real user authentication/membership, multi-parcel shipping, and database integration tests are
+also not built yet; see `docs/LEARNING-GUIDE.md` §6–§7 for failure modes and growth paths.

@@ -62,9 +62,15 @@ export async function shippoRequest(
   if (!response.ok) {
     let message: string | null = null;
     try {
-      const envelope = (await response.json()) as ShippoErrorEnvelope;
-      if (typeof envelope.message === "string") message = envelope.message;
-      else if (typeof envelope.detail === "string") message = envelope.detail;
+      const text = await response.text();
+      try {
+        const envelope = JSON.parse(text) as ShippoErrorEnvelope;
+        if (typeof envelope.message === "string") message = envelope.message;
+        else if (typeof envelope.detail === "string") message = envelope.detail;
+        else message = text;
+      } catch {
+        message = text;
+      }
     } catch {
       message = null;
     }

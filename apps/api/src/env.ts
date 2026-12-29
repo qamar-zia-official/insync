@@ -12,6 +12,7 @@ const EnvSchema = z.object({
   SHOPIFY_CLIENT_SECRET: z.string().min(1),
   SHOPIFY_WEBHOOK_SECRET: z.string().min(1),
   SHOPIFY_APP_HOST: z.string().min(1).optional(),
+  SHOPIFY_WEBHOOK_BASE_URL: z.string().url().optional(),
   WMS_WEBHOOK_SECRET: z.string().min(1),
   WMS_WAREHOUSE_ID: z.string().min(1).default("mock-warehouse"),
   SHIPPO_API_TOKEN: z.string().min(1).optional(),

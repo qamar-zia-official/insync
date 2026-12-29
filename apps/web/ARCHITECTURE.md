@@ -1,263 +1,206 @@
 # apps/web — ARCHITECTURE
 
-The operations dashboard. Next.js 16 (App Router), React 19, Tailwind v4, `@repo/ui`.
-**Presentation of persisted state only.** Read root `AGENTS.md`, `ARCHITECTURE.md`,
-`CONVENTIONS.md`, and `apps/web/AGENTS.md` first.
+The operations dashboard. Next.js 16 (App Router), React 19, Tailwind v4. **Presentation of
+persisted state only.** Read root `AGENTS.md`, `ARCHITECTURE.md`, `CONVENTIONS.md`, and
+`apps/web/AGENTS.md` first.
 
-## 0. Verified Next.js rules — MUST be filled in Phase 0
-
-`apps/web/AGENTS.md` states this Next.js version has breaking changes and that its docs in
-`node_modules/next/dist/docs/` must be read before writing code. **`node_modules` was not in the
-uploaded zip, so none of that was read and nothing below about Next.js APIs is verified.**
-Statements marked ⚠ are intentions to be confirmed against those docs.
-
-Before the first web change, run `bun install`, read the relevant guides, and replace this
-table with confirmed facts (file conventions, `LayoutProps`/`PageProps` helper types, what
-`cacheComponents: true` and `partialPrefetching: true` (both set in `next.config.ts`) require
-of pages that read per-user data, `use client` placement, middleware/proxy naming, font and
-env handling).
+## 0. Verified Next.js 16 rules (confirmed against `node_modules/next/dist/docs/`)
 
 | Topic | Confirmed rule (doc path) | Status |
 | --- | --- | --- |
-| Route file conventions (`page`, `layout`, `loading`, `error`) | | ☐ to read |
-| Typed props helpers (`LayoutProps<"/">` is already used in `layout.tsx`) | | ☐ to read |
-| Effect of `cacheComponents` on dynamic/per-user rendering | | ☐ to read |
-| Effect of `partialPrefetching` | | ☐ to read |
-| Environment variable handling for `NEXT_PUBLIC_*` in a monorepo | | ☐ to read |
-| Tailwind v4 integration (`@tailwindcss/turbopack` in config) | | ☐ to read |
+| Server Actions | `'use server'` modules; single-roundtrip mutation + `revalidatePath` re-render; CSRF via Origin check; every action treated as untrusted | `02-guides/server-actions.md` ✔ |
+| Cache Components (`cacheComponents: true` in `next.config.ts`) | Segment configs `dynamic`/`revalidate`/`fetchCache` are gone. Runtime data must sit inside `<Suspense>` and become request-time via a dynamic API or `await connection()` (`next/server`); static shells prerender at build | `02-guides/migrating-to-cache-components.md`, `03-api-reference/04-functions/connection.md` ✔ |
+| Typed route props | `PageProps<"/path">`/`LayoutProps` are generated types that only know built routes; until a build regenerates them, pages use explicit `{ params: Promise<…> }` / `{ searchParams: Promise<…> }` props — both are Promises in 16 | verified by build ✔ |
+| Partial prerendering (`partialPrefetching: true`) | Console routes build as `◐` — static shell + server-streamed dynamic content | build output ✔ |
+| `next build` at collect-page-data time | Module-eval side effects (top-level throws) and fetches break the build; runtime work must be behind `connection()`/Suspense | verified by build ✔ |
+| Tailwind v4 | `@tailwindcss/turbopack` loader in `next.config.ts`; single `@import "tailwindcss"` in `globals.css` | ✔ |
 
-## 1. Pattern
+## 1. Pattern (as implemented)
 
-**Versioned feature folders + thin routes + a typed API client.** Pages in `app/` are thin shells
-that mount components from `features/vN/<feature>/`. Features talk to the Hono API from the
-**browser** with `credentials: "include"`; there is no server-side proxy.
+**Versioned feature folders + thin routes + a server-side API client.** Pages in `app/` are thin
+shells that mount async data components from `features/v1/<feature>/`. Data fetching and writes
+happen **on the server**: the dashboard's server client calls the Hono API with the
+server-only `OPERATOR_API_TOKEN`, so the shared secret never reaches the browser.
 
-Why the browser calls the API directly (kept from README, do not "simplify" it away): the
-session cookie is `HttpOnly` + `SameSite=Lax` and belongs to the API origin. A Server Component
-reading it works on `localhost` (cookies ignore ports) and silently renders an empty queue the
-moment dashboard and API sit on different subdomains. Sending the cookie (not reading it) works
-in every topology and keeps `HttpOnly`. Consequence: dashboard and API must share a registrable
-domain (`app.` + `api.` OK; different registrable domains are not).
-
-This is why **"actions" here are typed client functions, not Next.js Server Actions** (D-05).
-Their signature matches the Server Action shape, so moving one server-side later is
-mechanical. Revisit only if a same-origin proxy is introduced.
+Why this deviates from the originally planned browser-direct model (cookies with
+`credentials: "include"`): the API has **no cookie/session auth yet** — it authorizes with a
+bearer `OPERATOR_API_TOKEN`, which must never ship to the browser. When Better Auth (or any
+cookie session) lands on the API, the client in `lib/api-client.ts` can move back to the
+browser with `credentials: "include"`; feature call-sites stay identical. This is the
+documented revisit path.
 
 ## 2. Layout
 
 ```
 apps/web/
-  ARCHITECTURE.md  AGENTS.md  package.json  next.config.ts  tsconfig.json
-  app/                                  # Next route files ONLY. Thin. default exports allowed here.
-    layout.tsx
-    (auth)/sign-in/page.tsx
-    (console)/layout.tsx                # app shell (nav, shop picker)
-    (console)/exceptions/page.tsx       # → <ExceptionsQueue /> from features/v1/exceptions
-    (console)/orders/[orderId]/page.tsx
-    v2/…                                # only when a v2 dashboard exists; mounted under /v2
+  app/
+    layout.tsx                      # root shell (fonts, globals.css)
+    page.tsx                        # redirects to /orders
+    (console)/
+      layout.tsx                    # console shell: nav + Suspense-wrapped org picker
+      actions/
+        select-organization.ts      # server action: sets the org cookie + revalidates
+      error.tsx                     # console error boundary
+      orders/page.tsx               # list (Suspense) + status filters
+      orders/new/page.tsx           # intake form (Suspense)
+      orders/[orderId]/page.tsx     # detail (Suspense) + action buttons
+      exceptions/page.tsx           # queue (Suspense) + resolve forms
+      warehouses/page.tsx           # list + create form (Suspense)
   features/
-    v1/                                 # consumes API v1 — declared in meta.ts
-      meta.ts                           # export const API_VERSION = "v1" as const
-      exceptions/
-        api/
-          exceptions.client.ts          # listExceptions(), closeException() — typed, envelope-aware
-          exceptions.query-keys.ts      # query key factory
-        actions/
-          close-exception.action.ts
-        forms/
-          close-exception.form.tsx
+    v1/
+      orders/
+        api/orders.server.ts        # list/get/ingest/allocate/submit/cancel — one fn per endpoint
+        actions.ts                  # 'use server': ingest/allocate/submit/cancel
         components/
-          exceptions-queue.tsx          # client component (data + table)
-          exception-status-badge.tsx
-        status.ts                       # exhaustive Record<ExceptionStatus, BadgeView>
-        index.ts                        # public surface of the feature (components only)
-      orders/ …
-      shipments/ …
-  lib/                                  # version-agnostic, no feature knowledge
-    api-client.ts                       # fetch wrapper: base URL, credentials, envelope parse, error mapping
-    api-error.ts                        # ApiError → ApiErrorView (what the UI may display)
-    action-state.ts                     # ActionState<T> union + helpers
-    format.ts                           # dates, ages, money formatting
-    shop-domain.ts                      # normalisation of shop input
-    auth-client.ts                      # @repo/auth/client wrapper
-    public-env.ts                       # parsed NEXT_PUBLIC_* via @repo/env
-  components/                           # app shell only (not feature components)
+          orders-table.tsx          # server-safe table + status badges
+          order-action-button.tsx   # client: useActionState action buttons
+          new-order-form.tsx        # client: intake form
+      exceptions/
+        api/exceptions.server.ts    # list/resolve
+        actions.ts                  # 'use server': resolve
+        components/
+          exceptions-queue.tsx      # server-safe queue
+          resolve-exception-form.tsx# client: resolve form
+      warehouses/
+        api/warehouses.server.ts    # list/create
+        actions.ts                  # 'use server': create
+        components/
+          warehouses-table.tsx      # server-safe table
+          create-warehouse-form.tsx # client: create form
+      organizations/
+        api/organizations.server.ts # list (used by the org picker)
+  components/
+    console-header.tsx              # (reserved) shell header pieces
+    org-picker.tsx                  # client select that submits the org server action
+  lib/
+    api-client.ts                   # server-only fetch wrapper: base URL, bearer token,
+                                    # contract-schema response parsing, ApiError mapping
+    api-error.ts                    # ApiError (code/status/message/requestId) + envelope parse
+    action-state.ts                 # ActionState union for useActionState forms
+    format.ts                       # money (from cents) and date formatting
+    organization.ts                 # org list + cookie-resolved current organization
 ```
+
+## 2b. UI system — shadcn/ui (radix-rhea preset)
+
+The dashboard is built on **shadcn/ui** with the `b1auhtCr4` preset (style `radix-rhea`, zinc
+base color, blue theme, Inter, lucide icons), wired as a **monorepo UI package**:
+
+- `packages/ui` (`@repo/ui`) owns the design tokens and all primitives: `components.json`
+  (style `radix-rhea`), `src/styles/globals.css` (preset CSS variables, dark `.dark` block,
+  Tailwind v4 `@theme inline`), and `src/components/*` (button, card, badge, table, input,
+  select, textarea, checkbox, label, field, alert, empty, spinner, separator, sonner,
+  dropdown-menu, dialog, sheet, tabs, tooltip, skeleton, switch — added via the shadcn CLI).
+- `apps/web` consumes it: `app/globals.css` is just `@import "@repo/ui/globals.css"`;
+  `components.json` aliases `ui` → `@repo/ui/components`; `next.config.ts` transpiles
+  `@repo/ui`; new primitives are added with `bunx --bun shadcn@latest add <name> --cwd packages/ui`.
+- The console is **dark-only**: `<html className="dark">` in the root layout (no
+  ThemeProvider/next-themes switcher until a design system page asks for one).
+- Forms follow the shadcn rules: `FieldGroup`/`Field`/`FieldLabel` (+ `FieldSet`/`FieldLegend`
+  for the address group), `Spinner` inside pending `Button`s, `Empty` for empty states,
+  `Alert` for error surfaces, `Badge` for statuses, `Table` for tables. `cn()` comes from
+  `@repo/ui/lib/utils`; `className` is for layout only — component colors/typography stay
+  untouched (status pill tints pass small color classNames on `Badge`).
+- `lib/styles.ts` (hand-rolled shared class strings) was removed; `lib/nav.ts` remains.
 
 ## 3. Data flow
 
 ```
-Page (server shell) ─► Feature component ("use client")
-                            │  useQuery(key, () => client.list(...))       (reads)
-                            │  <form action={formAction}>                  (writes)
-                            ▼
-                     *.client.ts  ──►  lib/api-client.ts ──► fetch(API, credentials: "include")
-                            ▲                                   │
-                            └──── contracts/v1 schema parse ◄───┘  (tolerant: z.object)
+Page shell (static, prerendered)
+  └─ <Suspense>
+       async section component          ── await connection() → request-time only
+             │  resolveCurrentOrganization()   (org cookie → org list)
+             │  feature *.server.ts  ─►  lib/api-client.ts ─► fetch(API, bearer token)
+             ▼
+       response parsed with contracts/v1 schema → rendered directly (no client state)
 ```
 
-Display values come from the response; no business rule is computed in a component (status
-meaning, allowed transitions, shippability come from `@repo/domain` or from the API).
+Mutation:
 
-## 4. The API client pattern
+```
+<form action={serverAction}>  (client component + useActionState)
+  → 'use server' action (features/v1/*/actions.ts)
+      validates FormData minimally → calls the API via *.server.ts
+      → revalidatePath(...) → returns ActionState { status: success|error, message }
+```
+
+Rules preserved from the original design: display values come from the response; no business
+rule is computed in a component (status meaning/transitions come from `@repo/domain`); a schema
+mismatch on an API response is an error shown to the operator, never silently tolerated.
+
+## 4. The server API client pattern
 
 ```ts
-// features/v1/exceptions/api/exceptions.client.ts
-import { ListExceptionsResponseSchema, type ListExceptionsQuery } from "@repo/contracts/v1";
-import { apiGet, apiPost } from "../../../../lib/api-client";
+// features/v1/orders/api/orders.server.ts
+import { ListOrdersResponseSchema, type OrderListQuery } from "@repo/contracts";
+import { apiGet, apiPost } from "../../../lib/api-client";
 
-export function listExceptions(query: ListExceptionsQuery) {
-  return apiGet({ path: "/v1/exceptions", query, schema: ListExceptionsResponseSchema });
+export function listOrders(query: OrderListQuery) {
+  return apiGet("/v1/orders", ListOrdersResponseSchema, { … });
 }
 ```
 
-- One function per endpoint; named like the use case (`listExceptions`, `closeException`).
-- `apiGet`/`apiPost` build the URL from `NEXT_PUBLIC_API_URL`, add `credentials: "include"`,
-  parse the success body with the contract response schema, and convert the error envelope to
-  `ApiError { code, requestId, status, fieldErrors? }`. A network failure becomes
-  `ApiError{ code: "network" }`.
-- The client never invents a default for a field the API omitted; a schema failure is an error
-  shown with the request id.
-- The version in the path comes from `meta.ts` (`API_VERSION`), so a dashboard version declares
-  the contract it consumes in exactly one place.
+- `import "server-only"` guards the client and every `*.server.ts`; one function per endpoint,
+  named like the use case.
+- `apiGet`/`apiPost` build the URL from `API_URL` (falls back to `NEXT_PUBLIC_API_URL`), attach
+  `Authorization: Bearer $OPERATOR_API_TOKEN` when the token exists, send `cache: "no-store"`,
+  parse the success body with the contract response schema, and convert non-2xx envelopes to
+  `ApiError { code, status, message, requestId }`. Network failures become
+  `ApiError { code: "network" }`.
+- Actions render API `publicMessage`s to the operator (the API guarantees they are
+  client-safe) plus the stable error code and request id.
 
 ## 5. The action pattern
 
 ```ts
-// features/v1/exceptions/actions/close-exception.action.ts
-import { CloseExceptionRequestSchema } from "@repo/contracts/v1";
-import type { ActionState } from "../../../../lib/action-state";
-import { toActionFailure, toFieldErrors } from "../../../../lib/action-state";
-import { closeException } from "../api/exceptions.client";
-
-export async function closeExceptionAction(
-  _prev: ActionState<ExceptionView>,
+// features/v1/orders/actions.ts
+"use server";
+export async function allocateOrderAction(
+  _previous: ActionState,
   formData: FormData,
-): Promise<ActionState<ExceptionView>> {
-  const parsed = CloseExceptionRequestSchema.safeParse({
-    resolution: formData.get("resolution"),
-    note: formData.get("note"),
-  });
-  if (!parsed.success) return { status: "invalid", fieldErrors: toFieldErrors(parsed.error) };
-
-  const exceptionId = String(formData.get("exceptionId") ?? "");   // validated by the API too
+): Promise<OrderActionState> {
+  const organizationId = String(formData.get("organizationId") ?? "");
+  const orderId = String(formData.get("orderId") ?? "");
   try {
-    const result = await closeException(exceptionId, parsed.data);
-    return { status: "success", data: result.data };
+    const outcome = await allocateOrder(orderId, { organizationId });
+    revalidatePath("/orders");
+    revalidatePath(`/orders/${orderId}`);
+    return successState(`Allocated into ${outcome.data.groups} group(s).`);
   } catch (error) {
-    return toActionFailure(error);          // ApiError → { status: "failed" | "invalid", … }
+    return errorState(messageFor(error));   // never throws to the UI
   }
 }
 ```
 
-Rules: one action per file; first parameter is the previous state (React 19 `useActionState`),
-second is `FormData`; **never throws** to the UI; validates with the contract schema, then
-relies on the API for authorization and final validation; success returns persisted data
-from the response (not what the form sent).
+Rules: first parameter is the previous state (React 19 `useActionState`), second is `FormData`;
+never throws; success returns persisted data from the response; `revalidatePath` keeps the UI
+honest (the console shows server state, not optimistic patches). Server actions are untrusted
+entry points — the API still authorizes and validates everything.
 
-`ActionState<T>`:
+`ActionState` (lib/action-state.ts): `{ status: "idle" } | { status: "success", message } |
+{ status: "error", message }`.
 
-```ts
-type ActionState<T> =
-  | { status: "idle" }
-  | { status: "success"; data: T }
-  | { status: "invalid"; fieldErrors: Record<string, string[]>; formError?: string }
-  | { status: "failed"; error: ApiErrorView };     // includes requestId for support
-```
+## 6. Rendering persisted state honestly
 
-## 6. The form pattern
+- Order/shipment states render exactly what the API returned; badges map 1:1 over the domain
+  status unions (`ORDER_STATUSES`, `SHIPMENT_STATUSES`, exception types), so a new state is a
+  compile error until styled.
+- "Delivered" appears only when the order/shipment response says so; the shipment panel shows
+  "no shipment yet — a label is purchased when the WMS reports the order as packed" otherwise.
+- Loading (Suspense fallback), empty, error (with API code + request id), and no-organization
+  are four distinct states in every view.
 
-```tsx
-// features/v1/exceptions/forms/close-exception.form.tsx
-"use client";
-export function CloseExceptionForm({ exceptionId, onClosed }: Props) {
-  const [state, formAction, pending] = useActionState(closeExceptionAction, { status: "idle" });
-  useEffect(() => { if (state.status === "success") onClosed(state.data); }, [state, onClosed]);
-  return (
-    <form action={formAction} noValidate>
-      <input type="hidden" name="exceptionId" value={exceptionId} />
-      <FormField label="Resolution" error={state.status === "invalid" ? state.fieldErrors.resolution : undefined}> … </FormField>
-      <FormField label="Note" required error={…}> <textarea name="note" /> </FormField>
-      <FormError state={state} />                       {/* shows requestId for "failed" */}
-      <Button type="submit" disabled={pending}>Close exception</Button>
-    </form>
-  );
-}
-```
+## 7. Authentication today and later
 
-Rules: one form per file; `name` attributes equal the contract field names; field errors keyed
-by contract field path; shared primitives (`FormField`, `FormError`, `Button`, `Input`) come
-from `@repo/ui`; a form never calls `fetch` itself; no local validation rules beyond the
-contract schema.
+- **Now:** the console relies on the server-side bearer token. The web app itself has no
+  login — anyone who can reach it uses the operator's credentials. This is acceptable for a
+  single-operator deployment only; do not expose the dashboard publicly without adding auth.
+- **Planned:** Better Auth on the API + `lib/auth-client.ts`, cookie sessions, per-organization
+  membership; the org cookie (`fulfillment_console_org`) is a UI convenience, never an
+  authorization input.
 
-## 7. Queries and mutations
+## 8. Dashboard versioning
 
-TanStack Query (D-09, added in Phase 5 after confirmation). Query keys come from a
-`*.query-keys.ts` factory per feature (`exceptionsKeys.list(shopDomain, filters)`); every key
-includes the shop scope. After a successful action the component invalidates the affected keys
-instead of patching the cache optimistically — the UI shows what the server persisted.
-
-## 8. Rendering persisted state honestly
-
-- Each state-bearing feature has `status.ts` with an **exhaustive** `Record<Status, View>`
-  (labels, tone). A new domain state is a compile error until it has a view.
-- "Dispatched", "shipped", "delivered" appear only when the order/shipment response contains
-  the persisted state **and** its evidence (carrier event timestamp / tracking number).
-  Otherwise the UI shows "pending carrier confirmation".
-- Loading, empty, error, and forbidden are four distinct states in every list view.
-  401 → "sign in"; 403 → "signed in but not allowed" (kept distinct); error views show the
-  `requestId`.
-- Until per-shop membership exists, the console states on screen that operator access spans all
-  merchants (README).
-
-## 9. Authentication in the UI
-
-`lib/auth-client.ts` wraps the Better Auth browser client from `@repo/auth/client`. Route
-groups: `(auth)` public, `(console)` requires a session — enforced by the API (401), with the
-UI redirecting on 401, not by trusting a client-side flag. The last-used shop domain may be
-remembered in `localStorage` (a convenience, never an authorization input).
-
-## 10. Dashboard versioning
-
-`features/v1` consumes API `v1` and its `meta.ts` says so. A new dashboard version is created
-only when the API contract, state model, component behavior, or layout must change
-incompatibly: add `features/v2/`, mount `app/v2/…` routes, keep `features/v1` intact while
-compatibility is required. `v2` never imports from `v1`. Shared, behavior-free pieces live in
-`@repo/ui` and `lib/`.
-
-| Component | Supports |
-| --- | --- |
-| `features/v1` | API `v1`, `contracts/v1`, domain constants (additive) |
-| `lib/*` | all dashboard versions; behavior-compatible changes only |
-
-## 11. Tailwind and UI
-
-Primitives (Button, Input, Table, Dialog, Badge, FormField, FormError, Card) live in
-`@repo/ui`, are presentational, and contain no feature or data logic. Feature components
-compose them. Styling is Tailwind utilities; no per-feature CSS files. Tailwind must scan
-`packages/ui` sources — verify in Phase 0 (§0).
-
-## 12. Testing
-
-- **Logic tests (`bun test`)** for pure modules: `shop-domain`, `format`, query builders,
-  `toActionFailure`, `toFieldErrors`, `status.ts` exhaustiveness, API client error mapping with
-  a fake `fetch`.
-- **Action tests**: call the action with a `FormData` and a fake client; assert `invalid` /
-  `success` / `failed` states and that it never throws.
-- **Contract compatibility**: parse the frozen `contracts/v1` response fixtures with the
-  client's schemas.
-- Component rendering is **not** proven by these tests; verify each new view against a running
-  API with a real record and record that in `changes.md` (README's vertical-slice check).
-
-## 13. How to add a feature without breaking anything
-
-1. API endpoint + contracts exist for the target version (CONVENTIONS §9).
-2. `features/v1/<feature>/api/<feature>.client.ts` + query keys.
-3. `status.ts` if the feature shows a stateful entity.
-4. `actions/*.action.ts` for each mutation + tests.
-5. `forms/*.form.tsx` and `components/*`.
-6. `index.ts` exporting only components the route needs.
-7. `app/(console)/<feature>/page.tsx` — a thin shell importing from `features/v1/<feature>`.
-8. Tests; manual vertical slice; docs; `changes.md`.
-
-Never edit `features/v1` to consume a v2 endpoint — build the `v2` feature.
+`features/v1/` consumes API v1 contracts only. A dashboard version that needs different
+contracts or state management gets `features/v2/` mounted under its own routes; shared
+`lib/` helpers may be reused when doing so creates no version coupling.

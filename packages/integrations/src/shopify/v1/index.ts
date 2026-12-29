@@ -18,3 +18,9 @@ export {
   createShopifyWebhookConnector,
   type ShopifyWebhookConnectorConfig,
 } from "./webhook.connector";
+export {
+  SHOPIFY_WEBHOOK_TOPICS,
+  registerShopifyWebhooks,
+  type RegisterShopifyWebhooksInput,
+  type ShopifyWebhookRegistrationResult,
+} from "./webhook-registration";

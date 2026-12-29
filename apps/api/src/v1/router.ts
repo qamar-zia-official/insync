@@ -12,6 +12,7 @@ export function createV1Router(): Hono<AppEnv> {
   root.route("/webhooks", createWebhookRoutes());
 
   const secured = new Hono<AppEnv>();
+
   secured.use("*", requireOperator);
   secured.route("/organizations", createOrganizationRoutes());
   secured.route("/organizations", createWarehouseRoutes());

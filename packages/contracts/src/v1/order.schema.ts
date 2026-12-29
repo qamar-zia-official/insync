@@ -11,10 +11,12 @@ import {
 } from "@repo/domain";
 import { PageQuerySchema, PageSchema } from "./envelope.schema";
 
-const isoDateTime = z.string().refine(
-  (value) => !Number.isNaN(Date.parse(value)),
-  "Use an ISO-8601 timestamp.",
-);
+const isoDateTime = z
+  .string()
+  .refine(
+    (value) => !Number.isNaN(Date.parse(value)),
+    "Use an ISO-8601 timestamp.",
+  );
 
 const nullableText = (max: number) =>
   z
@@ -188,6 +190,7 @@ export const ShipmentSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
 });
+
 export type Shipment = z.infer<typeof ShipmentSchema>;
 
 export const OrderExceptionSchema = z.object({

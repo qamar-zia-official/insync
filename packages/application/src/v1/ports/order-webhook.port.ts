@@ -61,5 +61,5 @@ export interface OrderWebhookConnector {
 }
 
 export function orderSourceForProvider(provider: ProviderKey): OrderSource {
-  return provider === "shopify" ? "shopify" : "tiktok";
+  return "shopify";
 }

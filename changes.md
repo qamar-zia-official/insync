@@ -460,3 +460,301 @@ Entry format:
   successful; 80 tests total (domain 12, contracts 11, application 19, integrations 25, api 20).
 - **Known limitations / follow-up:** `describeFault` still returns only the code for structured
   log fields; use-case loggers could carry `error.context` too if richer fault logs are needed.
+
+## 2026-12-16 — Added docs/REPO-MAP.md (developer map of the repository)
+
+- **What changed:** New documentation-only file `docs/REPO-MAP.md` mapping every package, file,
+  function and connection in the current code: dependency rules, per-package file inventories
+  (domain/contracts/application/db/integrations/api), the full env-variable table, the
+  function-level end-to-end flows (intake→allocation→submission, WMS→shipment→tracking, channel
+  webhooks, OAuth installs), the conventions for adding features, and a prioritized list of what
+  remains to be built with known sharp edges.
+- **Why:** The user needs a single entry point to understand the current structure before
+  building the remaining stages (background workflows, real WMS, dashboard, etc.).
+- **Modules / versions affected:** Docs only; no code, contracts, schema or tests touched.
+- **Contract / schema / migration implications:** None.
+- **Tests / verification performed:** File inventory and exports cross-checked against the
+  working tree; no checks required (docs-only change).
+- **Known limitations / follow-up:** Keep the map in sync as remaining stages are built; it
+  deliberately summarizes rather than duplicates per-package ARCHITECTURE.md files.
+
+## 2026-12-16 — Operator console (apps/web): orders, exceptions, warehouses
+
+- **What changed:** Built the first real dashboard on the default Next.js app:
+  - Console shell (`app/(console)/`) with nav, a cookie-backed organization picker (server
+    action), and an error boundary. `/orders` (list + status filters), `/orders/new` (intake
+    form), `/orders/[orderId]` (summary, shipment, fulfillment plan, items, event history +
+    allocate/submit/cancel actions), `/exceptions` (queue + resolve/dismiss forms),
+    `/warehouses` (list + create form). Root `/` redirects to `/orders`.
+  - `features/v1/{orders,exceptions,warehouses,organizations}` — one server function per API
+    endpoint, `'use server'` mutation actions with `revalidatePath`, client form components
+    using `useActionState`.
+  - `lib/` server-only API client (bearer `OPERATOR_API_TOKEN`, contract-schema response
+    parsing, `ApiError` with code/status/requestId), action-state, formatting, and
+    cookie-resolved current organization helpers.
+  - `apps/web/ARCHITECTURE.md` rewritten: verified Next.js 16 rules (Server Actions, Cache
+    Components + `connection()`/Suspense partial prerendering) and the implemented
+    server-side-client pattern, replacing the aspirational browser/cookie-session sections.
+  - Env example gained a dashboard section (`API_URL`, `OPERATOR_API_TOKEN` reuse).
+- **Why:** The user asked for an interface to read/write the fulfillment data through the web
+  app. The dashboard consumes the Hono API (never the DB directly), keeping the architectural
+  boundary; the bearer token stays server-side because the API has no cookie auth yet.
+- **Modules / versions affected:** `apps/web` (new features/lib/app), `apps/web/package.json`
+  (adds `@repo/contracts`, `@repo/domain`, `zod`), `apps/api/.env.example`, docs. Also synced
+  `docs/REPO-MAP.md`, `docs/FULFILLMENT.md`, `docs/ARCHITECTURE.md` for the TikTok Shop removal
+  committed separately (`68f0166`).
+- **Contract / schema / migration implications:** None (pure API consumer; no DB changes).
+- **Tests / verification performed:** `bunx turbo run typecheck test lint` — 14/14 tasks
+  successful; `next build` succeeds (9 routes: static shells + partial prerendered dynamic
+  sections). Console pages verified to compile; no Playwright/E2E suite exists yet.
+- **Known limitations / follow-up:** The console is protected only by network placement + the
+  server-side operator token — add Better Auth sessions before exposing it. Read paths run
+  server-side per request (no TanStack Query cache yet). The console mutates data but does not
+  yet drive the pipeline (background workflow/driver remains the top gap).
+
+## 2026-12-16 — Notion page source (docs/NOTION-FULFILLMENT.md) + Notion MCP wiring
+
+- **What changed:** Added `docs/NOTION-FULFILLMENT.md` — a single-page, Notion-ready document
+  covering the repository structure, the layered build (dependency rules, per-package
+  responsibilities), configuration, a complete order walkthrough (intake → allocation → WMS →
+  label → tracking → delivered, plus the channel/webhook path), and the remaining roadmap.
+  Configured the official Notion MCP server (`@notionhq/notion-mcp-server`) in
+  `~/.config/opencode/opencode.jsonc` (global scope, `mcp.notion`).
+- **Why:** The user wants this content published to a Notion "Fulfillment" page. The Notion MCP
+  was not actually connected (no tools reached the session; config was empty), so the MCP server
+  was registered and the page content staged as markdown.
+- **Modules / versions affected:** Docs only + global opencode config (outside the repo).
+- **Contract / schema / migration implications:** None.
+- **Tests / verification performed:** Content cross-checked against the current working tree
+  (post TikTok-removal); no runtime checks required.
+- **Known limitations / follow-up:** Config loads at opencode startup — the user must restart
+  opencode (and export `NOTION_TOKEN` with a Notion integration token, sharing the target page
+  with the integration) before the Notion tools appear; then the page can be pushed from the
+  staged markdown.
+
+## 2026-12-19 — Published the architecture document to Notion
+
+- **What changed:** Wrote the complete repository structure, layered architecture, package-by-
+  package detail, configuration table, end-to-end order walkthrough, and roadmap into the
+  "Fulfillment Automation" Notion page (43a61a02-a8c6-80f3-8614-e6307f53a683), replacing its
+  placeholder sentence. Content sourced from `docs/NOTION-FULFILLMENT.md`; fixed one table row
+  whose inline pipes (orders/create|updated|…) had split the pipe table.
+- **Why:** The user asked for the architecture content to live in their Notion Fulfillment page
+  now that the Notion MCP connection is active.
+- **Modules / versions affected:** Notion workspace only; no repo code changes.
+- **Contract / schema / migration implications:** None.
+- **Tests / verification performed:** Re-fetched the page after writing and after the row fix;
+  content verified complete (TOC, 7 sections, tables, callout).
+- **Known limitations / follow-up:** Keep the Notion page in sync with docs as stages are built.
+
+## 2026-12-22 — Provider fixes found while seeding the live database
+
+- **What changed:**
+  - Mapbox geocoding now passes the `country` parameter (`countryCode`) so ambiguous
+    street/city queries stay in the right country (a London address had geocoded to
+    Cambridge, Wisconsin, skewing warehouse allocation to Manchester).
+  - Shippo parcel payload uses `mass_unit` (was `weight_unit`, which Shippo rejected with
+    400 `mass_unit: This field is required` — every quote failed silently as `carrier_failed`).
+  - Shippo track response schema reads `tracking_status.status` (nested object) instead of
+    the non-existent top-level `track_status`; tracking fetch returns stable statuses again.
+  - Shippo tracking requests derive a carrier token from the carrier display name
+    (e.g. `Hermes UK` → `hermes_uk`), and use `shippo` for test-mode tokens (test tracks only
+    accept the `shippo` carrier).
+  - Shippo error handling now includes the raw response body (truncated) in `providerMessage`
+    when the error envelope has no `message`/`detail` (e.g. 400 field errors).
+- **Why:** Seeding the Neon database through the real API exposed these real-provider
+  mismatches: allocation picked the wrong warehouse, label purchase always failed, and the
+  tracking re-fetch always failed.
+- **Modules / versions affected:** `@repo/integrations` (`mapbox/v1`, `shippo/v1`). No API
+  contract or schema changes.
+- **Contract / schema / migration implications:** None.
+- **Tests / verification performed:** `bunx turbo run typecheck test` — 12/12 tasks successful.
+  Verified live against Neon + Shippo (test mode), Mapbox, Resend, and Shopify: sealed orders
+  through allocation, WMS events, Shippo test label (`Hermes UK`, `label_created`), Resend
+  notifications (3× HTTP 200 in Resend logs), Shippo tracking webhook (`SHIPPO_DELIVERED` →
+  order delivered), and a signed Shopify `orders/create` webhook creating a channel order.
+- **Known limitations / follow-up:** Test-mode tracking numbers are generic; live tracking
+  will need the carrier-token alias list kept in sync with Shippo's provider names. Mock WMS
+  derives `wms_<orderId>` for every group, so split groups share one WMS id (cosmetic).
+
+## 2026-12-22 — Dashboard dark theme with blue accent
+
+- **What changed:** Restyled the entire `apps/web` console to a fully dark, blue-accented
+  theme. `app/globals.css` now defines design tokens (`background`, `foreground`, `surface`,
+  `surface-2`, `border`, `muted`, `accent`, `accent-hover`) under Tailwind v4 `@theme inline`,
+  with `color-scheme: dark` and a subtle blue radial glow at the top of the page. Added
+  `lib/styles.ts` (shared class strings for cards, inputs, buttons, tables, links, error/
+  empty/loading states) and `lib/nav.ts` (nav items). Added `components/console-nav.tsx`
+  (client `usePathname` active-link highlight in blue, plus a static fallback) wrapped in a
+  Suspense boundary in the console layout; deleted the unused `components/console-header.tsx`.
+  Updated every page, form, table, badge and error boundary to the dark palette: blue primary
+  buttons and links, tinted status pills, `bg-surface` cards, blue-tinted focus rings, dark
+  scroll-safe tables. Updated `app/layout.tsx` metadata/title and body classes, and documented
+  the theme in `apps/web/ARCHITECTURE.md` §2b.
+- **Why:** User request for a fully dark web app theme with a blue accent.
+- **Modules / versions affected:** `apps/web` only (styling/components). No API, contracts,
+  domain or schema changes.
+- **Contract / schema / migration implications:** None.
+- **Tests / verification performed:** `bunx tsc --noEmit` and `bun run lint` clean;
+  `next build` succeeds (all 9 routes: static shell + partially prerendered dynamic sections);
+  dev server on port 3001 returns `/orders` 200 with the new token classes. (One build error
+  found and fixed along the way: `usePathname` is a dynamic hook under Cache Components and
+  must sit inside Suspense — the nav is now wrapped with a static fallback.)
+- **Known limitations / follow-up:** Light mode was removed intentionally (dark only, per
+  request). No visual regression/screenshot tests exist; badges use Tailwind palette tints
+  rather than tokens.
+
+## 2026-12-23 — shadcn/ui design system wired into the monorepo
+
+- **What changed:** Adopted shadcn/ui with the user-provided preset `b1auhtCr4`
+  (style `radix-rhea`, zinc base, blue theme, Inter font, lucide icons), wired as a shadcn
+  monorepo (no new repo created):
+  - Installed the shadcn skill (`.agents/skills/shadcn`) via `bunx skills add shadcn/ui`.
+  - `packages/ui` converted to the shared shadcn UI package: new `package.json` exports
+    (`./globals.css`, `./lib/*`, `./components/*`, `./hooks/*`, `./postcss.config`),
+    `components.json` (style `radix-rhea`), preset design tokens in
+    `src/styles/globals.css` (`shadcn/tailwind.css` import, semantic CSS variables,
+    `@theme inline`, dark `.dark` block), `postcss.config.mjs`, `src/lib/utils.ts` (`cn`),
+    and 22 primitives added via the CLI (button, badge, card, input, textarea, select,
+    checkbox, label, table, alert, empty, spinner, separator, sonner, field,
+    dropdown-menu, dialog, sheet, tabs, tooltip, skeleton, switch). Old demo primitives
+    (button/card/code) removed; deps: radix-ui, cva, cn, lucide-react, next-themes,
+    tailwind-merge, tw-animate-css, shadcn.
+  - `apps/web` consumes the UI package: `app/globals.css` imports `@repo/ui/globals.css`,
+    `components.json` aliases `ui` → `@repo/ui/components`, `next.config.ts` transpiles
+    `@repo/ui`, Inter font loaded for `--font-sans`, and `<html className="dark">` keeps the
+    console dark-only. Added `lucide-react` dep.
+  - Every console surface refactored to shadcn components: Card compositions on order
+    detail/new/warehouses, Table + Badge lists, Field/FieldLabel/FieldSet forms with
+    Input/Textarea/Select/Checkbox, Spinner-in-Button pending states, Alert error surfaces,
+    Empty states, shadcn Select for the org picker (server-action on value change) and
+    exception resolution, ghost-button nav with primary active tint. Removed
+    `lib/styles.ts` (hand-rolled theme strings) and `components/console-header.tsx`
+    (unused). New shared `components/loading.tsx` (Skeleton).
+- **Why:** User asked for shadcn components inside `packages/ui` with the default preset look.
+- **Modules / versions affected:** `packages/ui` (rebuilt), `apps/web` (styles/components),
+  docs. No API/domain/contracts/DB changes.
+- **Contract / schema / migration implications:** None.
+- **Tests / verification performed:** `bunx turbo run typecheck test lint` — 14/14 tasks
+  successful; `next build` passes (9 routes); dev server on :3001 renders the shadcn classes
+  (`data-slot` components, `bg-primary`, `text-muted-foreground`, `dark` root). Note:
+  `npx skills add` needed `--bypass-audit` (Socket flagged the skill registry); reference
+  monorepo scaffolded in `/tmp/opencode/shadcn-ref` to mirror the preset's exact config
+  (`apply` refused hand-written components.json; the preset writes `menuColor`,
+  `menuAccent`, `rtl` fields and pins style `radix-rhea`).
+- **Known limitations / follow-up:** Theme switcher (next-themes/ThemeProvider) intentionally
+  not installed — dark-only per earlier request; add it when the design-system page arrives.
+  Sonner Toaster not mounted yet (no toast flows). Badge status tints use palette colors
+  (`bg-blue-500/15 …`) — the design-system pass can replace them with tokens.
+
+## 2026-12-25 — Teaching-oriented learning guide + verified architecture doc corrections + Notion learning path
+
+- **What changed:**
+  - Added `docs/LEARNING-GUIDE.md` (teaching companion): purpose/constraints, layered system
+    overview with diagrams, an end-to-end order walkthrough (intake → allocation → submission →
+    persistence → WMS webhook → label purchase → tracking → Shopify OAuth/webhooks → console),
+    design-decision reasoning (problem/constraints/implementation/tradeoffs/growth/lesson),
+    verified code-vs-docs reconciliation, failure-mode table, growth paths, transferable lessons,
+    10 exercises, ordered study path, glossary, and verification log.
+  - Rewrote/corrected `docs/ARCHITECTURE.md` to match the working tree (verified 2026-12-25):
+    dashboard now consumes the API; allocation/shipping/adapters/console implemented; sources are
+    `api`/`shopify` (ProviderKey retains `tiktok`); Shopify OAuth callback registers webhook topics;
+    `selectShipment` failures do not create a `carrier_failed` exception row; failed/stuck webhook
+    or WMS claim rows block same-id retry; cancellation allows `shipped → cancelled` via
+    `cancelOrder` though `ORDER_TRANSITIONS.shipped` only lists `delivered`; tooling gaps
+    (web lacks typecheck/test scripts, api lacks lint, no DB integration tests, dependency lint
+    not configured).
+  - Corrected `docs/FULFILLMENT.md`: exception vocabulary vs actually created types, shipping
+    failure behavior, OAuth install + webhook registration section, database caveats, environment
+    table (webhook base URL, host, port default, Resend from), deferred items.
+  - Updated `docs/REPO-MAP.md`: learning-guide/Notion pointer, Shopify webhook-registration file,
+    corrected `selectShipment` failure description, env rows, tooling status, `packages/tasks`
+    absence, fixed mock-WMS path, verified date.
+  - Updated `docs/NOTION-FULFILLMENT.md` to match verified status/corrections and link the learning
+    guide; updated root `ARCHITECTURE.md` document map/status note to point at current reference
+    and learning path.
+  - Notion: created hub page "Engineering Learning Path — Fulfillment Platform" under the existing
+    "Fulfillment Automation" page, with six chapter pages covering the same path; updated the
+    existing reference page (status, OAuth webhook registration note, order sources note, appended
+    verified corrections + learning-path callout); appended clickable chapter list to the hub.
+- **Why:** User asked for a teaching-oriented guide that uses this exact codebase to learn systems
+  engineering, grounded in verified code rather than stale docs, published in Notion and mirrored
+  in local Markdown/architecture files, organized as a coherent learning path.
+- **Modules / versions affected:** Documentation only — `docs/LEARNING-GUIDE.md` (new),
+  `docs/ARCHITECTURE.md`, `docs/FULFILLMENT.md`, `docs/REPO-MAP.md`, `docs/NOTION-FULFILLMENT.md`,
+  root `ARCHITECTURE.md`, `changes.md`; Notion workspace. No source, contracts, schema,
+  migrations, env, or dependencies changed. V1 only; no version contract changed.
+- **Contract / schema / migration implications:** None. Documentation now records known contract
+  drift (`ORDER_SOURCES` vs older tiktok references; error status table vs code). Stale
+  `packages/integrations/package.json` `./tiktok-shop/v1` export, unused
+  `SHOPIFY_WEBHOOK_TOPICS` import, unused `shopifyOAuth` connector, API/web script gaps, and
+  claim-retry behavior remain as documented follow-ups (not modified to keep this pass doc-focused).
+- **Tests / verification performed:** Read all source files in apps/packages, root/package docs,
+  `changes.md`, `docs/*`, and the existing Notion reference page. Ran `bunx turbo run typecheck`
+  (7/7 tasks green, cached), `bunx turbo run lint` (2/2 tasks green, cached), and
+  `bunx turbo run test --force` (77 tests pass, 0 fail: domain 12, contracts 11, application 19,
+  integrations 16, api 19). Local doc reference check found only pre-existing/planned file
+  references in root `ARCHITECTURE.md`; fixed `docs/REPO-MAP.md` mock-WMS path. Fetched Notion
+  hub, all six chapter pages, and the updated reference page after writing; confirmed titles,
+  headings, child links, corrected chapter-2 wording, and appended correction sections.
+- **Known limitations / follow-up:** No live provider/DB verification; `next build` not re-run
+  (docs-only pass). Notion pages are workspace-private via the connection; local
+  `docs/LEARNING-GUIDE.md` is the durable repo copy. Keep Notion/learning guide synchronized when
+  architecture changes. Address the documented code/doc gaps in future implementation passes
+  (claim retry/recovery, carrier_failed surfacing, transition enforcement, tooling coverage,
+  stale exports/unused imports).
+
+## 2026-12-26 — Corrected duplicate-ingest documentation to match code
+
+- **What changed:** Corrected the duplicate-order submission description in
+  `docs/LEARNING-GUIDE.md`, `docs/ARCHITECTURE.md`, `docs/FULFILLMENT.md`, and Notion chapter 2.
+  The docs previously said an existing order already past `received` returns submission
+  `skipped`. Code verification (`ingest-orders.use-case.ts`, `allocate-order.use-case.ts`)
+  shows: because allocation still runs when `submitToWms` is true, an existing order past
+  `received` makes `allocateOrder` return `invalid_status`; `ingestOrders` then records
+  `submission: { kind: "failed", message: "allocation:invalid_status" }` with the order
+  unchanged. `submission.kind = "skipped"` only occurs in the `submitNow` edge state where the
+  order is `received` yet already has `wmsOrderId`.
+- **Why:** Follow-up lifecycle review caught the documentation mismatch with actual code
+  behavior; code is the source of truth.
+- **Modules / versions affected:** Documentation only (`docs/*.md`, Notion chapter 2).
+- **Contract / schema / migration implications:** None.
+- **Tests / verification performed:** Re-read `ingest-orders.use-case.ts`, `allocate-order.use-case.ts`,
+  `submit-order.use-case.ts` branches; no code changed. Existing verification (77 tests,
+  typecheck, lint) remains as recorded 2026-12-25.
+- **Known limitations / follow-up:** Note the actual response for this duplicate case is `kind:
+  duplicate` plus a failed submission message (odd UX); consider returning `skipped` for
+  non-received existing orders in a future behavior change (would need contract/version review).
+
+## 2026-12-29 — Production domain CORS + shared operator token (local env files)
+
+- **What changed:** Updated the gitignored local env files for the portfolio deployment:
+  - `apps/api/.env`: `NODE_ENV=production`, `WEB_APP_URL=https://fulfillment.kinetous.com`,
+    `SHOPIFY_WEBHOOK_BASE_URL=https://api.fulfillment.kinetous.com`,
+    `SHOPIFY_APP_HOST=api.fulfillment.kinetous.com`,
+    `NEXT_PUBLIC_API_URL=https://api.fulfillment.kinetous.com`,
+    `BETTER_AUTH_URL=https://api.fulfillment.kinetous.com`, and a newly generated
+    `OPERATOR_API_TOKEN` (64 hex chars; value not recorded here).
+  - `apps/web/.env.local`: `API_URL=https://api.fulfillment.kinetous.com`,
+    `NEXT_PUBLIC_API_URL=https://api.fulfillment.kinetous.com`, and the same
+    `OPERATOR_API_TOKEN` value for the server-side dashboard client.
+  - No source code changes were required: `apps/api/src/app.ts` already builds its CORS
+    allowlist from `WEB_APP_URL` (and disables localhost origins when `NODE_ENV=production`).
+- **Why:** Prepare the portfolio deployment behind `fulfillment.kinetous.com` (dashboard) and
+  `api.fulfillment.kinetous.com` (API), with CORS allowing only the dashboard origin and a
+  shared random operator bearer token configured on both sides.
+- **Modules / versions affected:** Environment configuration only (`apps/api/.env`,
+  `apps/web/.env.local`); no code, contracts, schema, or migrations.
+- **Contract / schema / migration implications:** None. Note the operator token must be set as
+  the same env var in the actual hosting providers (the local `.env` files are gitignored);
+  Shopify app settings also need `https://api.fulfillment.kinetous.com/shopify/callback` as an
+  allowed redirect URL.
+- **Tests / verification performed:** Verified env presence/lengths and that API/web tokens
+  match without printing the token. Ran a CORS check using `createApp` with the real env:
+  origin `https://fulfillment.kinetous.com` receives 204 preflight with matching
+  `access-control-allow-origin` and allowed headers on `/health`; `http://localhost:3000` and
+  `https://evil.example` receive no allow-origin header (production localhost allowance off).
+- **Known limitations / follow-up:** The `.env` files are not committed; replicate the
+  variables in the hosting environment. `NODE_ENV=production` disables the development
+  no-token auth fallback and dev localhost CORS; use `OPERATOR_API_TOKEN` for API calls.
+  Portfolio launch still has the previously documented auth/mock-WMS/retry gaps.

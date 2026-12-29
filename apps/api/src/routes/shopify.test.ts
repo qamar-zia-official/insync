@@ -104,8 +104,10 @@ function createTestApp(captured: {
           SHOPIFY_CLIENT_ID: "client-id",
           SHOPIFY_CLIENT_SECRET: SECRET,
           SHOPIFY_APP_HOST: "api.example.com",
+          SHOPIFY_WEBHOOK_BASE_URL: "https://api.example.com",
           WEB_APP_URL: undefined,
         },
+        logger,
         useCases,
       } as never,
     );
@@ -181,11 +183,27 @@ describe("Shopify OAuth routes", () => {
     });
 
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async () =>
-      new Response(
+    const webhookCalls: { topic: string; address: string }[] = [];
+    globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/webhooks.json")) {
+        const payload = JSON.parse(String(init?.body ?? "{}")) as {
+          webhook: { topic: string; address: string };
+        };
+        webhookCalls.push({
+          topic: payload.webhook.topic,
+          address: payload.webhook.address,
+        });
+        return new Response(
+          JSON.stringify({ webhook: { id: 123, ...payload.webhook } }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
         JSON.stringify({ access_token: "access-token", scope: "read_products" }),
         { status: 200, headers: { "content-type": "application/json" } },
-      )) as unknown as typeof fetch;
+      );
+    }) as unknown as typeof fetch;
 
     try {
       const response = await app.request(
@@ -195,6 +213,18 @@ describe("Shopify OAuth routes", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+
+    expect(webhookCalls).toHaveLength(5);
+    expect(webhookCalls.map((call) => call.topic)).toEqual([
+      "orders/create",
+      "orders/updated",
+      "orders/cancelled",
+      "orders/delete",
+      "app/uninstalled",
+    ]);
+    expect(webhookCalls[0]!.address).toBe(
+      "https://api.example.com/v1/webhooks/shopify",
+    );
 
     expect(captured.organizationId).toBe(ORG_ID);
     expect(captured.externalId).toBe(SHOP);
@@ -288,6 +318,92 @@ describe("Shopify OAuth routes", () => {
     const failed = [...pendingInstalls.installs.values()][0];
     expect(failed?.status).toBe("failed");
     expect(failed?.failureReason).toBe("dependency_failed");
+  });
+
+  test("callback fails the install when webhook registration fails", async () => {
+    const { app, pendingInstalls } = createTestApp({});
+    const install = await app.request(
+      `/shopify/install?shop=${SHOP}&org=${ORG_ID}`,
+    );
+    const state = new URL(install.headers.get("location")!).searchParams.get(
+      "state",
+    )!;
+    const query = await signedQuery({
+      code: "auth-code",
+      shop: SHOP,
+      state,
+      timestamp: String(Math.floor(NOW.getTime() / 1000)),
+    });
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/webhooks.json")) {
+        return new Response("boom", { status: 500 });
+      }
+      return new Response(
+        JSON.stringify({ access_token: "access-token", scope: "read_products" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    try {
+      const response = await app.request(
+        `/shopify/callback?${new URLSearchParams(query).toString()}`,
+      );
+      expect(response.status).toBe(502);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    const failed = [...pendingInstalls.installs.values()][0];
+    expect(failed?.status).toBe("failed");
+    expect(failed?.failureReason).toBe("dependency_failed");
+  });
+
+  test("webhook registration treats an already-registered address as success", async () => {
+    const captured: Record<string, string | undefined> = {};
+    const { app, pendingInstalls } = createTestApp(captured);
+    const install = await app.request(
+      `/shopify/install?shop=${SHOP}&org=${ORG_ID}`,
+    );
+    const state = new URL(install.headers.get("location")!).searchParams.get(
+      "state",
+    )!;
+    const query = await signedQuery({
+      code: "auth-code",
+      shop: SHOP,
+      state,
+      timestamp: String(Math.floor(NOW.getTime() / 1000)),
+    });
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/webhooks.json")) {
+        return new Response(
+          JSON.stringify({
+            errors: "This webhook address has already been taken",
+          }),
+          { status: 422, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ access_token: "access-token", scope: "read_products" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    try {
+      const response = await app.request(
+        `/shopify/callback?${new URLSearchParams(query).toString()}`,
+      );
+      expect(response.status).toBe(302);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    expect([...pendingInstalls.installs.values()][0]?.status).toBe("consumed");
   });
 
   test("install revokes an older pending install for the same shop", async () => {

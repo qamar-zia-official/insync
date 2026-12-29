@@ -137,7 +137,7 @@ describe("Shippo shipping provider", () => {
         return jsonResponse({
           tracking_number: "TRACK123",
           carrier: "usps",
-          track_status: status,
+          tracking_status: { status },
         });
       }),
     );

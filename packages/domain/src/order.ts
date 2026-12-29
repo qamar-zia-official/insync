@@ -15,7 +15,7 @@ export const ORDER_STATUSES = [
 
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
-export const ORDER_SOURCES = ["api", "shopify", "tiktok"] as const;
+export const ORDER_SOURCES = ["api", "shopify"] as const;
 
 export type OrderSource = (typeof ORDER_SOURCES)[number];
 
@@ -263,7 +263,9 @@ export function orderStatusForWmsEvent(type: WmsEventType): OrderStatus {
 }
 
 export function isTerminalOrderStatus(status: OrderStatus): boolean {
-  return status === "delivered" || status === "cancelled" || status === "failed";
+  return (
+    status === "delivered" || status === "cancelled" || status === "failed"
+  );
 }
 
 export function orderStatusForCancellation(

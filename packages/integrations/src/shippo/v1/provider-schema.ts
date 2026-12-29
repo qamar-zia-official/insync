@@ -40,7 +40,9 @@ export const ShippoTransactionResponseSchema = z.object({
 export const ShippoTrackSchema = z.object({
   tracking_number: z.string().min(1),
   carrier: z.string().min(1),
-  track_status: z.string(),
+  tracking_status: z
+    .object({ status: z.string() })
+    .nullish(),
 });
 
 export type ShippoRate = z.infer<typeof ShippoRateSchema>;

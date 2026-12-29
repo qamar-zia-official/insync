@@ -13,6 +13,12 @@
 > and [`docs/FULFILLMENT.md`](./docs/FULFILLMENT.md). Warehouse allocation, consolidation,
 > carrier selection, tracking ingestion, notifications, dashboard fulfillment UI, and returns
 > remain unbuilt.
+>
+> **Verified working-tree status 2026-12-25:** the implementation has moved well beyond the
+> 2026-12-11 note above — allocation, Shippo/Mapbox/Resend adapters, the operator console, and
+> Shopify webhook registration now exist. [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) is the
+> current reference (corrected 2026-12-25); [`docs/LEARNING-GUIDE.md`](./docs/LEARNING-GUIDE.md)
+> is the teaching walkthrough of the system and its design reasoning.
 
 Document map:
 
@@ -23,9 +29,10 @@ Document map:
 | [`CONVENTIONS.md`](./CONVENTIONS.md) | The one way to write every kind of function, schema, connector, form, action, test |
 | [`PLAN.md`](./PLAN.md) | The order the system gets built in, with exit criteria |
 | [`changes.md`](./changes.md) | Append-only history of every modification |
+| [`docs/LEARNING-GUIDE.md`](./docs/LEARNING-GUIDE.md) | Teaching path through the real code: purpose, walkthrough, design reasoning, failure modes, growth, exercises (mirrored in Notion) |
 | `apps/api/ARCHITECTURE.md`, `apps/web/ARCHITECTURE.md` | The deployable apps |
 | `packages/*/ARCHITECTURE.md` or `INSTRUCTIONS.md` | One per package |
-| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Current code map and end-to-end request lifecycle |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Current code map and end-to-end request lifecycle (verified 2026-12-25) |
 
 ---
 

@@ -5,7 +5,9 @@ import { OrganizationParamsSchema } from "@repo/contracts";
 import { AppError } from "@repo/domain";
 import {
   SHOPIFY_DEFAULT_SCOPES,
+  SHOPIFY_WEBHOOK_TOPICS,
   assertShopDomain,
+  registerShopifyWebhooks,
 } from "@repo/integrations/shopify/v1";
 import type { AppEnv } from "../lib/types";
 
@@ -174,6 +176,7 @@ export function createShopifyRoutes(): Hono<AppEnv> {
           }),
         },
       );
+
       if (!tokenResponse.ok) {
         throw new AppError("dependency_failed", {
           context: {
@@ -198,6 +201,29 @@ export function createShopifyRoutes(): Hono<AppEnv> {
           context: { provider: "shopify", reason: "invalid_token_response" },
         });
       }
+
+      // Register the webhook subscriptions BEFORE completing the install so a
+      // registration failure marks the install as failed and the merchant can
+      // simply reinstall. Shopify signs the events with the app webhook
+      // secret, so no secret material is sent here.
+      const webhookBaseUrl =
+        container.env.SHOPIFY_WEBHOOK_BASE_URL ?? container.env.WEB_APP_URL;
+      if (!webhookBaseUrl) {
+        throw new AppError("unsupported", {
+          context: { reason: "webhook_base_url_not_configured" },
+        });
+      }
+      const registration = await registerShopifyWebhooks({
+        shopDomain: shop,
+        accessToken: tokens.data.access_token,
+        baseUrl: webhookBaseUrl,
+      });
+      container.logger.info("shopify.webhooks.registered", {
+        shop,
+        address: registration.address,
+        registered: registration.registered,
+        alreadyRegistered: registration.alreadyRegistered,
+      });
 
       const outcome = await container.useCases.connectChannel({
         organizationId: claimed.install.organizationId,

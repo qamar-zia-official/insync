@@ -22,6 +22,30 @@ import {
   toTrackingStatus,
 } from "./translate";
 
+/**
+ * Shippo's track endpoint wants a carrier token (usps, ups, hermes_uk, ...),
+ * not the display name that rates carry ("Hermes UK"). Test-mode tokens only
+ * accept the `shippo` carrier; live tokens derive the token from the name.
+ */
+function trackingCarrier(runtime: ShippoRuntimeConfig, carrier: string): string {
+  if (runtime.token.startsWith("shippo_test_")) return "shippo";
+  const known: Record<string, string> = {
+    "hermes uk": "hermes_uk",
+    "royal mail": "royal_mail",
+    "dhl express": "dhl_express",
+    "usps": "usps",
+    "ups": "ups",
+    "fedex": "fedex",
+    "dpd": "dpd",
+    "gls": "gls",
+  };
+  const key = carrier.trim().toLowerCase();
+  return (
+    known[key] ??
+    key.replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")
+  );
+}
+
 function parse<T>(schema: z.ZodType<T>, data: unknown, operation: string): T {
   const result = schema.safeParse(data);
   if (!result.success) {
@@ -53,7 +77,7 @@ export function createShippoShippingProvider(
           parcels: [
             {
               weight: runtime.parcel.weightLb.toString(),
-              weight_unit: "lb",
+              mass_unit: "lb",
               length: runtime.parcel.lengthIn.toString(),
               width: runtime.parcel.widthIn.toString(),
               height: runtime.parcel.heightIn.toString(),
@@ -116,7 +140,9 @@ export function createShippoShippingProvider(
     },
 
     async fetchTracking(input: FetchTrackingInput): Promise<TrackingStatus> {
-      const carrier = encodeURIComponent(input.carrier.toLowerCase());
+      const carrier = encodeURIComponent(
+        trackingCarrier(runtime, input.carrier),
+      );
       const trackingNumber = encodeURIComponent(input.trackingNumber);
       const data = await shippoRequest(runtime, {
         operation: "tracks.get",

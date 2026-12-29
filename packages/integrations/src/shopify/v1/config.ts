@@ -7,10 +7,12 @@ import type { ChannelScope } from "@repo/domain";
 export const SHOPIFY_API_VERSION = "2026-10";
 
 export const SHOPIFY_DEFAULT_SCOPES = [
+  "read_orders",
   "read_products",
   "read_inventory",
   "write_inventory",
   "read_locations",
+  "write_webhooks",
 ] as const;
 
 export interface ShopifyCredentials {

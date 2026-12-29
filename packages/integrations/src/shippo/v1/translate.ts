@@ -45,7 +45,8 @@ const DELIVERED_STATUSES = new Set(["DELIVERED"]);
 const EXCEPTION_STATUSES = new Set(["FAILURE"]);
 
 export function toTrackingStatus(track: ShippoTrack): "in_transit" | "delivered" | "exception" {
-  if (DELIVERED_STATUSES.has(track.track_status)) return "delivered";
-  if (EXCEPTION_STATUSES.has(track.track_status)) return "exception";
+  const status = track.tracking_status?.status?.toUpperCase() ?? "UNKNOWN";
+  if (DELIVERED_STATUSES.has(status)) return "delivered";
+  if (EXCEPTION_STATUSES.has(status)) return "exception";
   return "in_transit";
 }

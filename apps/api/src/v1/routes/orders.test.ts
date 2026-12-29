@@ -92,33 +92,30 @@ async function createTestApp() {
       NODE_ENV: "test",
       OPERATOR_API_TOKEN: TOKEN,
     } as never);
-    c.set(
-      "container",
-      {
-        env: { WMS_WAREHOUSE_ID: "mock-warehouse" },
-        logger,
-        useCases: {
-          ingestOrders,
-          submitOrder,
-          cancelOrder,
-          applyWmsEvent: async () => ({ kind: "not_found" }),
-          applyOrderWebhook: async () => ({ kind: "ignored" }),
-          listOrders: createListOrders({ orders }),
-          getOrder: createGetOrder({ orders }),
-          listExceptions: createListExceptions({ exceptions }),
-          resolveException: createResolveException({
-            exceptions,
-            clock,
-            logger,
-          }),
-        },
-        shopifyWebhooks: null,
-        tiktokWebhooks: null,
-        wmsWebhooks: null,
-        wmsEvents: createFakeWmsEventRepository(),
-        webhookEvents: createFakeWebhookEventRepository(),
-      } as never,
-    );
+    c.set("container", {
+      env: { WMS_WAREHOUSE_ID: "mock-warehouse" },
+      logger,
+      useCases: {
+        ingestOrders,
+        submitOrder,
+        cancelOrder,
+        applyWmsEvent: async () => ({ kind: "not_found" }),
+        applyOrderWebhook: async () => ({ kind: "ignored" }),
+        listOrders: createListOrders({ orders }),
+        getOrder: createGetOrder({ orders }),
+        listExceptions: createListExceptions({ exceptions }),
+        resolveException: createResolveException({
+          exceptions,
+          clock,
+          logger,
+        }),
+      },
+      shopifyWebhooks: null,
+      tiktokWebhooks: null,
+      wmsWebhooks: null,
+      wmsEvents: createFakeWmsEventRepository(),
+      webhookEvents: createFakeWebhookEventRepository(),
+    } as never);
     await next();
   });
   app.route("/v1", createV1Router());

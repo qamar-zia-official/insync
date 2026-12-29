@@ -95,6 +95,7 @@ function formatContext(context: Readonly<Record<string, unknown>>): string {
  * First meaningful line of a non-AppError cause (raw Errors carry their own
  * stack; the detail message only needs to point at it).
  */
+
 function describeForeignCause(cause: unknown): string {
   if (cause instanceof Error) {
     const header = cause.message.length > 0 ? cause.message : cause.name;
