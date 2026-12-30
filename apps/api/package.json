@@ -4,9 +4,9 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "bun run --hot src/index.ts",
+    "dev": "bun run --hot src/serve.ts",
     "build": "tsc --noEmit",
-    "start": "bun run src/index.ts",
+    "start": "bun run src/serve.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },

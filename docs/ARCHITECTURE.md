@@ -70,10 +70,13 @@ compatibility fixtures described in the root plan are not present yet.
 
 ## 3. Runtime composition
 
-`apps/api/src/app.ts` builds a Hono app: request-id middleware (accepts a valid `x-request-id`
+`apps/api/src/http-app.ts` builds a Hono app: request-id middleware (accepts a valid `x-request-id`
 or generates a UUID), CORS (allowlist from `WEB_APP_URL`; localhost allowed outside
 production), `/health`, public Shopify OAuth routes (`/shopify/install`, `/shopify/callback`),
-and the versioned `/v1` router.
+and the versioned `/v1` router. `apps/api/src/index.ts` default-exports the configured Hono app
+for Vercel's Hono preset; `apps/api/src/serve.ts` runs the same app with `Bun.serve()` for local
+`dev`/`start`. See [`docs/DEPLOYMENT-VERCEL.md`](./DEPLOYMENT-VERCEL.md) for Vercel project
+settings.
 
 `apps/api/src/v1/router.ts` mounts `/webhooks` publicly (Shopify, WMS, Shippo) and guards
 organizations, warehouses, orders, and exceptions with `requireOperator`.

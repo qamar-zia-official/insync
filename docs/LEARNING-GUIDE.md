@@ -1228,7 +1228,7 @@ rather than rewriting the core rules. That is the payoff of the boundaries chose
 4. **Persistence:** `packages/db/src/schema/orders.ts`, `packages/db/drizzle/*/migration.sql`,
    `packages/db/src/repositories/v1/order.repository.ts`, `mappers.ts`,
    `packages/db/ARCHITECTURE.md`.
-5. **HTTP edge and composition:** `apps/api/src/app.ts`, `v1/router.ts`, `lib/auth.ts`,
+5. **HTTP edge and composition:** `apps/api/src/http-app.ts`, `v1/router.ts`, `lib/auth.ts`,
    `lib/errors.ts`, `v1/routes/orders.ts`, `env.ts`, `composition.ts`, and the API route tests.
 6. **Integrations and webhook trust:** `packages/integrations/src/wms/v1`,
    `apply-wms-event.use-case.ts`, `select-shipment.use-case.ts`, `shippo/v1`,

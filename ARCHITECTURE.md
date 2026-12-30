@@ -30,6 +30,7 @@ Document map:
 | [`PLAN.md`](./PLAN.md) | The order the system gets built in, with exit criteria |
 | [`changes.md`](./changes.md) | Append-only history of every modification |
 | [`docs/LEARNING-GUIDE.md`](./docs/LEARNING-GUIDE.md) | Teaching path through the real code: purpose, walkthrough, design reasoning, failure modes, growth, exercises (mirrored in Notion) |
+| [`docs/DEPLOYMENT-VERCEL.md`](./docs/DEPLOYMENT-VERCEL.md) | Vercel deployment: two projects, root directories, Bun runtime, env vars, domains, migrations |
 | `apps/api/ARCHITECTURE.md`, `apps/web/ARCHITECTURE.md` | The deployable apps |
 | `packages/*/ARCHITECTURE.md` or `INSTRUCTIONS.md` | One per package |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Current code map and end-to-end request lifecycle (verified 2026-12-25) |

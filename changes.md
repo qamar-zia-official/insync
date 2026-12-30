@@ -758,3 +758,40 @@ Entry format:
   variables in the hosting environment. `NODE_ENV=production` disables the development
   no-token auth fallback and dev localhost CORS; use `OPERATOR_API_TOKEN` for API calls.
   Portfolio launch still has the previously documented auth/mock-WMS/retry gaps.
+
+## 2026-12-30 — Vercel deployment configuration (Hono API + Next.js dashboard)
+
+- **What changed:**
+  - Added `apps/api/vercel.json` (`framework: "hono"`, `bunVersion: "1.4.x"`,
+    `installCommand: "bun install --frozen-lockfile"`).
+  - Added `apps/web/vercel.json` (`framework: "nextjs"`,
+    `installCommand: "bun install --frozen-lockfile"`).
+  - Changed `apps/api/src/index.ts` to default-export the configured Hono app (Vercel Hono
+    preset entrypoint; imports `Hono` directly for detection). Moved the `createApp` factory
+    from `apps/api/src/app.ts` to `apps/api/src/http-app.ts`.
+  - Added `apps/api/src/serve.ts` with explicit `Bun.serve({ port, fetch })` for local
+    `bun run dev`/`start`; updated `apps/api/package.json` scripts `dev`/`start` to point at it.
+  - Added `docs/DEPLOYMENT-VERCEL.md` documenting two-project setup (Root Directories
+    `apps/web` and `apps/api`), runtime (Next.js Node; Hono Bun 1.4.x), env vars, domains,
+    migrations, and smoke tests. Updated `docs/ARCHITECTURE.md` and root `ARCHITECTURE.md`
+    map/entry path references.
+- **Why:** Vercel requires a default-exported Hono app at a supported entry path (Vercel's
+  Hono framework preset) and, for this repo's direct TypeScript workspace package imports, the
+  Bun runtime (`bunVersion`). Local Bun serving is preserved in `src/serve.ts`.
+- **Modules / versions affected:** `apps/api` (entry scripts/entry files + `vercel.json`),
+  `apps/web` (`vercel.json`), docs, `changes.md`. No API routes/contracts/domain/db changes.
+- **Contract / schema / migration implications:** None. Vercel env vars must be configured in
+  each project; local `.env` files remain gitignored. Run `packages/db` migrations against the
+  production `DATABASE_URL` before first deployment.
+- **Tests / verification performed:** `bunx turbo run typecheck test lint` — 14/14 tasks
+  successful (API 19/19 tests, other suites cached/green). Smoke-tested the Vercel entrypoint via
+  `bun --env-file=apps/api/.env` importing `apps/api/src/index.ts`: default Hono app `fetch`
+  returned 200 for `/health`, the 401 error envelope for unauthenticated `POST /v1/orders`, and
+  `access-control-allow-origin: https://fulfillment.kinetous.com`. Local `cd apps/api && bun run
+  start` (`src/serve.ts` with `Bun.serve`) served `/health` 200. `bun install --frozen-lockfile`
+  succeeds from both `apps/api` and `apps/web`. Vercel cloud build/deploy itself was not run
+  (no Vercel login/session in this environment).
+- **Known limitations / follow-up:** API uses Vercel Bun runtime beta (`1.4.x`); if Vercel
+  warns that root `engines.node` overrides `bunVersion`, remove `engines.node` from root
+  `package.json`. Serverless request duration may matter for long provider calls; add
+  `maxDuration` later if needed.
