@@ -823,3 +823,29 @@ Entry format:
   or Next.js on Bun runtime build causes issues, use the two-project setup with Root Directory
   `apps/web` and `apps/api` (each has its own `vercel.json`). If root `engines.node` overrides
   Bun runtime, remove `engines.node` from root `package.json`.
+
+## 2026-12-30 — Fix Vercel Services concurrent Bun install race + Turbo API_URL passthrough
+
+- **What changed:**
+  - Root `vercel.json`: each service's `installCommand` now `cd ../..` to the repo root, serializes
+    via a portable `/tmp/bun-install.lock` directory lock, uses a per-service
+    `BUN_INSTALL_CACHE_DIR`, and runs `bun install --frozen-lockfile` (workspace-wide install).
+  - `turbo.json`: added `API_URL` to `globalPassThroughEnv` so Turbo stops stripping the dashboard
+    API URL during builds (silences Vercel's missing-env warning).
+  - Updated `docs/DEPLOYMENT-VERCEL.md` root snippet to match.
+- **Why:** Vercel Services ran two install scopes concurrently in the shared checkout
+  (`bun install --frozen-lockfile` per service). The API install was still mutating the shared
+  root `node_modules` while the web build started, and `next build` failed with
+  `Cannot find module '../telemetry/flush-telemetry'` from an incomplete Next package layout.
+  Running both installs from the repo root under one lock/cache prevents the concurrent
+  workspace-install race, and the API_URL declaration fixes the Turbo strict-env warning.
+- **Modules / versions affected:** Root `vercel.json`, `turbo.json`, deployment docs.
+- **Contract / schema / migration implications:** None.
+- **Tests / verification performed:** Root `vercel.json` JSON validated; prior checks still green
+  (typecheck/test/lint, local Vercel entry smoke). Reproduced fresh Bun 1.4.5 install from repo
+  root and from apps/web and verified `next/dist/telemetry/flush-telemetry.js` is present when
+  installed alone — confirming the failure is the concurrent services install mutation, not the
+  lockfile or Next package itself. Vercel cloud rebuild still needs to be triggered by the user.
+- **Known limitations / follow-up:** Vercel Services remains beta. If the root single-project
+  build still fails, use the two-project setup (`apps/web` and `apps/api` Root Directories) where
+  each build has its own isolated install scope.

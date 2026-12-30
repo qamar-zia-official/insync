@@ -26,8 +26,8 @@ The root `vercel.json` defines two Vercel Services (`web` and `api`) and routes 
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "bunVersion": "1.4.x",
   "services": {
-    "web": { "root": "apps/web", "framework": "nextjs", "installCommand": "bun install --frozen-lockfile" },
-    "api": { "root": "apps/api", "framework": "hono", "entrypoint": "src/index.ts", "installCommand": "bun install --frozen-lockfile" }
+    "web": { "root": "apps/web", "framework": "nextjs", "installCommand": "cd ../.. && while ! mkdir /tmp/bun-install.lock 2>/dev/null; do sleep 1; done; BUN_INSTALL_CACHE_DIR=/tmp/bun-cache-web bun install --frozen-lockfile; status=$?; rmdir /tmp/bun-install.lock 2>/dev/null || true; exit $status" },
+    "api": { "root": "apps/api", "framework": "hono", "entrypoint": "src/index.ts", "installCommand": "cd ../.. && while ! mkdir /tmp/bun-install.lock 2>/dev/null; do sleep 1; done; BUN_INSTALL_CACHE_DIR=/tmp/bun-cache-api bun install --frozen-lockfile; status=$?; rmdir /tmp/bun-install.lock 2>/dev/null || true; exit $status" }
   },
   "rewrites": [
     { "source": "/v1/(.*)", "destination": { "service": "api" } },
