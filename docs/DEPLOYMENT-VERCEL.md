@@ -1,6 +1,12 @@
 # Deploying to Vercel
 
-Deploy the monorepo as **two Vercel projects from the same repository**:
+There are two supported configurations:
+
+1. **Recommended — two Vercel projects from the same repository** (independent deploys and
+   rollbacks). Each app's `vercel.json` is read from its Root Directory.
+2. **Single project imported from the repository root** using Vercel Services (`vercel.json` at
+   the repo root, beta). Both custom domains are added to that one project; host/path rewrites
+   route requests to the right service.
 
 | Project | Root Directory | Framework | Runtime | Production domain |
 | --- | --- | --- | --- | --- |
@@ -10,6 +16,37 @@ Deploy the monorepo as **two Vercel projects from the same repository**:
 Each app has its own `vercel.json` with `installCommand: "bun install --frozen-lockfile"`
 (works from the repo root or the app directory in this Bun workspace). Vercel automatically
 detects the root `bun.lock` and runs the install with Bun.
+
+## Option 2 — single project from repo root (root `vercel.json`)
+
+The root `vercel.json` defines two Vercel Services (`web` and `api`) and routes by host/path:
+
+```json
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "bunVersion": "1.4.x",
+  "services": {
+    "web": { "root": "apps/web", "framework": "nextjs", "installCommand": "bun install --frozen-lockfile" },
+    "api": { "root": "apps/api", "framework": "hono", "entrypoint": "src/index.ts", "installCommand": "bun install --frozen-lockfile" }
+  },
+  "rewrites": [
+    { "source": "/v1/(.*)", "destination": { "service": "api" } },
+    { "source": "/shopify/(.*)", "destination": { "service": "api" } },
+    { "source": "/health", "destination": { "service": "api" } },
+    { "source": "/(.*)", "has": [{ "type": "host", "value": "api.fulfillment.kinetous.com" }], "destination": { "service": "api" } },
+    { "source": "/(.*)", "destination": { "service": "web" } }
+  ]
+}
+```
+
+Use this if you create **one** Vercel project with Root Directory `./`:
+- Add **both** custom domains to that single project:
+  `fulfillment.kinetous.com` and `api.fulfillment.kinetous.com`.
+- Add both sets of environment variables (API and web) to that project's Production env.
+- `has: host` routes all paths on `api.fulfillment.kinetous.com` to the Hono service; the
+  default `.vercel.app` URL routes to web, with API also reachable under `/v1/*`, `/shopify/*`,
+  and `/health` for previews/testing.
+- Vercel Services is beta; the two-project configuration below remains the safer default.
 
 ## API project (`apps/api`)
 

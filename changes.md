@@ -795,3 +795,31 @@ Entry format:
   warns that root `engines.node` overrides `bunVersion`, remove `engines.node` from root
   `package.json`. Serverless request duration may matter for long provider calls; add
   `maxDuration` later if needed.
+
+## 2026-12-30 — Add root `vercel.json` (single-project Vercel Services option)
+
+- **What changed:** Added `vercel.json` at the repository root using Vercel Services (beta):
+  `web` service rooted at `apps/web` (Next.js), `api` service rooted at `apps/api` (Hono,
+  entrypoint `src/index.ts`), both installing with `bun install --frozen-lockfile`,
+  top-level `bunVersion: "1.4.x"`, and top-level rewrites routing `api.fulfillment.kinetous.com`
+  plus `/v1/*`, `/shopify/*`, `/health` to the API service and everything else to web.
+  Updated `docs/DEPLOYMENT-VERCEL.md` to document both the two-project setup (app-level
+  `vercel.json` files) and the single-project root setup.
+- **Why:** User expected a `vercel.json` at the repository root ("main folder"). Vercel project
+  configs are read from Root Directory, so previously only `apps/api/vercel.json` and
+  `apps/web/vercel.json` existed.
+- **Modules / versions affected:** Vercel deployment config only (root `vercel.json`,
+  deployment docs); no app code, contracts, or DB changes. The existing app-level
+  `apps/api/vercel.json` and `apps/web/vercel.json` remain for two-project deployments.
+- **Contract / schema / migration implications:** None. For single-project use, assign both
+  `fulfillment.kinetous.com` and `api.fulfillment.kinetous.com` to the one Vercel project and
+  set both API and web env vars there. Vercel Services is beta; two-project deployment remains
+  the safer path.
+- **Tests / verification performed:** JSON syntax/schema shape checked for root `vercel.json`
+  (services have required `root`, allowed framework/entrypoint/installCommand keys; top-level
+  rewrites with `has: host` and `bunVersion` from Vercel's published schema); checks from the
+  previous entry still apply. No Vercel cloud deployment run locally.
+- **Known limitations / follow-up:** If Vercel Services beta rejects the config for this project
+  or Next.js on Bun runtime build causes issues, use the two-project setup with Root Directory
+  `apps/web` and `apps/api` (each has its own `vercel.json`). If root `engines.node` overrides
+  Bun runtime, remove `engines.node` from root `package.json`.
