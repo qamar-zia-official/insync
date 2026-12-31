@@ -57,17 +57,27 @@ Configuration (`apps/api/vercel.json`):
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "hono",
   "bunVersion": "1.4.x",
-  "installCommand": "bun install --frozen-lockfile"
+  "installCommand": "bun install --frozen-lockfile",
+  "buildCommand": "bun run build:vercel",
+  "outputDirectory": "dist"
 }
 ```
 
-- `apps/api/src/index.ts` default-exports the Hono app (`createApp(loadEnv(), logger)`), which
-  is what Vercel's Hono preset detects and serves as a Vercel Function.
+- `apps/api/src/index.ts` default-exports the Hono app (`createApp(loadEnv(), logger)`).
+- Vercel's default Hono preset transpiles TypeScript files individually but does not trace
+  workspace package imports (`@repo/application`, etc.) into the function, which fails at runtime
+  with `Cannot find package '@repo/application'`. The `build:vercel` script therefore bundles the
+  API with `bun build` into a single `dist/index.js` containing all `@repo/*` workspace code:
+  `bun build src/index.ts --target=bun --external hono --external 'hono/*' --outfile=dist/index.js`.
+  `hono` is intentionally left external because Vercel's Hono preset requires the entry file to
+  contain a literal `hono` import; Vercel includes `hono` from `node_modules` normally.
 - `apps/api/src/serve.ts` is the local Bun server (`Bun.serve`) used by `bun run dev` and
   `bun run start` in `apps/api/package.json`.
-- Set **Root Directory** = `apps/api`. Framework Preset should be **Hono** (from `vercel.json`).
-  Leave Build Command / Output Directory at their framework defaults (Vercel builds the function
-  from the entry file; no `dist` directory is needed).
+- Set **Root Directory** = `apps/api`, enable **Include source files outside of the Root
+  Directory** (workspace packages live at the repo root), and Framework Preset **Hono** (from
+  `vercel.json`). The Vercel project also needs **Build Command** = `bun run build:vercel` and
+  **Output Directory** = `dist` if auto-detection overrides `vercel.json`; `dist/` is gitignored
+  and built on Vercel.
 - Vercel Functions run on the **Bun runtime (beta)** because of `bunVersion: "1.4.x"`. This is
   required for direct TypeScript workspace package imports (`@repo/*` export `.ts` source) and
   matches local development.

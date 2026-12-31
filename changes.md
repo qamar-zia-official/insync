@@ -849,3 +849,40 @@ Entry format:
 - **Known limitations / follow-up:** Vercel Services remains beta. If the root single-project
   build still fails, use the two-project setup (`apps/web` and `apps/api` Root Directories) where
   each build has its own isolated install scope.
+
+## 2026-12-30 — Remove root engines.node so Vercel honors API Bun runtime
+
+- **What changed:** Root `package.json` `engines` changed from `{ "node": ">=24", "bun": ">=1.4.0" }` to `{ "bun": ">=1.4.0" }`.
+- **Why:** Per Vercel's Bun runtime docs, a `package.json` `engines.node` field can take precedence over `bunVersion` and force Vercel Functions onto Node.js (despite `apps/api/vercel.json` setting `"bunVersion": "1.4.x"`). The API's workspace packages export TypeScript source and the API was configured/tested for Bun; removing `engines.node` ensures Vercel selects Bun for the Hono API project. Next.js web project still uses Vercel's default Node.js LTS.
+- **Modules / versions affected:** Root `package.json` metadata only; docs/architecture mention Node >=24 historically (tooling requirement now enforced by Bun/Next runtime).
+- **Contract / schema / migration implications:** None.
+- **Tests / verification performed:** JSON parse check; no code changes. Existing checks remain green. Needs a Vercel redeploy to take effect.
+- **Known limitations / follow-up:** If the API still returns FUNCTION_INVOCATION_FAILED after redeploy, inspect Vercel API project runtime logs: missing API env vars at module init (`loadEnv()` throws `Invalid environment: ...` or `OPERATOR_API_TOKEN is required in production`) is the most likely cause; each project must have its own Production env vars set and requires a redeploy after adding them.
+
+## 2026-12-31 — Bundle API for Vercel so workspace packages resolve
+
+- **What changed:** Added `build:vercel` script to `apps/api/package.json`
+  (`bun build src/index.ts --target=bun --external hono --external 'hono/*' --outfile=dist/index.js`),
+  and set `"buildCommand": "bun run build:vercel"` + `"outputDirectory": "dist"` in
+  `apps/api/vercel.json` and the Vercel API project settings (keeping `framework: "hono"`,
+  `bunVersion: "1.4.x"`). `hono` stays external so Vercel's Hono entrypoint detector still sees a
+  literal `hono` import in `dist/index.js`; workspace packages are bundled. Updated
+  `docs/DEPLOYMENT-VERCEL.md`.
+- **Why:** Vercel's Hono backend build transpiles TS files individually and emits
+  `apps/api/src/composition.js` but does not include workspace packages (`@repo/application`) in
+  the function bundle. Runtime logs showed
+  `Cannot find package '@repo/application' imported from /var/task/apps/api/src/composition.js`
+  and Bun exited status 1 (HTTP 500 FUNCTION_INVOCATION_FAILED). Bundling all workspace/API code
+  into `dist/index.js` makes the function self-contained. This is the known workaround for Hono
+  + Turborepo workspace packages on Vercel.
+- **Modules / versions affected:** `apps/api` build config/scripts, deployment docs. No app
+  logic, contracts, or schema changes.
+- **Contract / schema / migration implications:** None.
+- **Tests / verification performed:** `bun run build:vercel` emits a 1.1 MB `dist/index.js`
+  importing only `hono` and `hono/cors` externally and matching Vercel's Hono entrypoint regex.
+  Importing the bundle directly returned `/health` 200, unauthenticated `/v1/orders` 401, and
+  authenticated `/v1/orders?organizationId=...` 200 from the database. Vercel deployment
+  verification is recorded below after push.
+- **Known limitations / follow-up:** If Vercel's Hono backend builder ignores `outputDirectory`
+  for the bundled entry, the fallback is a plain Vercel Function entry with rewrites
+  (as in the Hono + Turborepo issue). Keep `dist/` untracked (gitignored).
