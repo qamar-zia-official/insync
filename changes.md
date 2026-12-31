@@ -881,8 +881,11 @@ Entry format:
 - **Tests / verification performed:** `bun run build:vercel` emits a 1.1 MB `dist/index.js`
   importing only `hono` and `hono/cors` externally and matching Vercel's Hono entrypoint regex.
   Importing the bundle directly returned `/health` 200, unauthenticated `/v1/orders` 401, and
-  authenticated `/v1/orders?organizationId=...` 200 from the database. Vercel deployment
-  verification is recorded below after push.
+  authenticated `/v1/orders?organizationId=...` 200 from the database. Pushed as commit `988bd85`;
+  Vercel production deployment `dpl_6zDFiLwWw9R7GanroELTqv3Pm5ii` built `READY` on `bun1.4.x`,
+  production `https://api.fulfillment.kinetous.com/health` returned 200, unauthenticated
+  `/v1/orders` returned 401, authenticated `/v1/orders` returned 200 with the expected paginated
+  envelope, and the dashboard `/orders` page returned 200 without an API load error.
 - **Known limitations / follow-up:** If Vercel's Hono backend builder ignores `outputDirectory`
   for the bundled entry, the fallback is a plain Vercel Function entry with rewrites
   (as in the Hono + Turborepo issue). Keep `dist/` untracked (gitignored).
